@@ -1,49 +1,67 @@
-"""Data jobs run after the news update. A failure in one never stops the other
-or the news update.
+"""Data jobs run after the news update. A failure in one never stops the others
+or the news update. Everything here is stored as raw data: no signals, no scores.
 
-- US Treasury: 10Y real yield (TIPS) and 10Y breakeven inflation -> macro.json
-- OKX: hourly aggressive (taker) buy and sell volume of the XAU/USDT perp -> taker_volume.json
-  (OKX keeps 60 days; the file keeps building up history beyond that)
-- Yahoo Finance: hourly COMEX gold futures (GC=F) candles with volume, aligned to the spot
-  index -> comex_volume.json, for the volume profile on the chart
-- Gold market analysis and commentary from analyst publishers (RSS feeds, Kitco pages, and
-  Google News for the rest) -> analysis.json (listed as published: no clustering, no AI summary)
+- OANDA: completed EUR/CHF candles (H1 for 100 days, M15 for ~5 days) with tick volume
+  -> oanda_volume.json, for the live chart, the volume profile and the order zones
+- OANDA: client position book (snapshot near spot + hourly long/short history) -> oanda_positions.json
+- ECB Data Portal + SNB Data Portal: euro area and Swiss 2Y/10Y yields and their spreads,
+  ECB deposit rate, SNB policy rate, SARON, HICP and Swiss CPI -> macro.json
+- SNB Data Portal: weekly sight deposits and monthly foreign currency investments -> snb.json
+- EUR/CHF, SNB and ECB analysis from analyst publishers (RSS feeds, Google News for the rest)
+  -> analysis.json (listed as published: no clustering, no AI summary)
 """
 import calendar
 import csv
 import html
 import io
 import json
+import os
 import re
 import time
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote_plus
 
 import feedparser
+import requests
 
 from aggregator import entry_timestamp
 
-import requests
+HTTP_HEADERS = {"User-Agent": "Mozilla/5.0"}
+BROWSER_HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                                 "(KHTML, like Gecko) Chrome/130.0 Safari/537.36"}
+
+OANDA_API = "https://api-fxpractice.oanda.com/v3/instruments/EUR_CHF"
+VOLUME_FILE = "oanda_volume.json"
+H1_KEEP_DAYS = 100            # enough for the 3-month volume profile
+H1_FIRST_COUNT = 2400         # first run: ~140 calendar days of hourly candles (trimmed to 100)
+H1_UPDATE_COUNT = 300         # later runs: the last ~2 weeks, merged into the stored history
+M15_COUNT = 500               # ~5 trading days of 15-minute candles
+M15_KEEP_DAYS = 8
+
+POSITIONS_FILE = "oanda_positions.json"
+POSITIONS_KEEP_DAYS = 100
+POSITIONS_SNAPSHOT_RANGE = 0.015   # buckets within +-1.5 % of spot in the stored snapshot
+POSITIONS_BACKFILL_STEP_H = 4      # backfilled history: one snapshot every 4 hours
+POSITIONS_BACKFILL_PER_RUN = 24    # past snapshots requested per run until the history is complete
 
 MACRO_FILE = "macro.json"
-TAKER_FILE = "taker_volume.json"
-
-TREASURY_URL = ("https://home.treasury.gov/resource-center/data-chart-center/interest-rates/"
-                "daily-treasury-rates.csv/{year}/all?type={kind}&field_tdr_date_value={year}&page&_format=csv")
 MACRO_REFRESH_HOURS = 6       # daily data; no need to fetch every 15 min
 MACRO_HISTORY_DAYS = 400
+ECB_API = "https://data-api.ecb.europa.eu/service/data/"
+SNB_API = "https://data.snb.ch/api/cube/"
+ECB_SERIES = {
+    # Euro area AAA government bond yield curve (spot rates), daily
+    "eu_2y": "YC/B.U2.EUR.4F.G_N_A.SV_C_YM.SR_2Y",
+    "eu_10y": "YC/B.U2.EUR.4F.G_N_A.SV_C_YM.SR_10Y",
+    "ecb_dfr": "FM/D.U2.EUR.4F.KR.DFR.LEV",           # deposit facility rate, daily
+    # HICP headline, annual rate (ECOICOP 2 dataflow; the old ICP/M.U2.N.000000.4.ANR ended in 2025-12)
+    "eu_hicp": "HICP/M.U2.N.000000.4D0.ANR",
+}
 
-TAKER_URL = "https://www.okx.com/api/v5/rubik/stat/taker-volume-contract"
-TAKER_INST = "XAU-USDT-SWAP"
-TAKER_KEEP_DAYS = 100         # enough for the 3-month volume profile
-TAKER_MAX_PAGES = 16          # 100 hours per page; OKX serves at most ~60 days
-
-COMEX_FILE = "comex_volume.json"
-COMEX_URL = "https://query1.finance.yahoo.com/v8/finance/chart/GC=F"
-COMEX_KEEP_DAYS = 100         # enough for the 3-month volume profile
-OKX_INDEX_URL = "https://www.okx.com/api/v5/market/history-index-candles"
-
-HTTP_HEADERS = {"User-Agent": "Mozilla/5.0"}
+SNB_FILE = "snb.json"
+SNB_REFRESH_HOURS = 6         # weekly data (Friday reference date, published Monday 10:00 CET)
+SNB_KEEP_WEEKS = 104
+SNB_FX_MONTHS = 36
 
 
 def utc_now_str():
@@ -63,6 +81,18 @@ def write_json(path, data):
         json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
 
 
+def write_rows_file(path, meta, tables):
+    """JSON with one table row per line, so each update is a small git diff.
+    meta: top-level fields; tables: {name: rows}."""
+    head = json.dumps(meta, ensure_ascii=False, separators=(",", ":"))[:-1]
+    parts = [head]
+    for name, rows in tables.items():
+        lines = ",\n".join(json.dumps(r, separators=(",", ":")) for r in rows)
+        parts.append(',"%s":[\n%s\n]' % (name, lines))
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("".join(parts) + "}\n")
+
+
 def data_age_hours(path):
     """Age from the file's own generated_utc field (git checkouts reset file timestamps)."""
     try:
@@ -72,199 +102,280 @@ def data_age_hours(path):
         return float("inf")
 
 
-# ---------------------------------------------------------------- US Treasury yields
+# ---------------------------------------------------------------- OANDA
 
-def fetch_treasury_column(kind, column, years):
-    """{iso_date: value} for one column of a Treasury daily rates CSV."""
+def oanda_get(path, params=None):
+    key = os.environ.get("OANDA_API_KEY")
+    if not key:
+        raise RuntimeError("OANDA_API_KEY missing")
+    res = requests.get(f"{OANDA_API}/{path}", params=params,
+                       headers={"Authorization": f"Bearer {key}"}, timeout=30)
+    res.raise_for_status()
+    return res.json()
+
+
+def oanda_time_ms(value):
+    """OANDA timestamps: RFC 3339 with nanoseconds ("2026-12-01T21:00:00.000000000Z") or UNIX seconds."""
+    value = str(value)
+    if re.fullmatch(r"\d+(?:\.\d+)?", value):
+        return int(float(value) * 1000)
+    base = value.rstrip("Z").split(".")[0]
+    return int(datetime.strptime(base, "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc).timestamp() * 1000)
+
+
+def oanda_iso(ms):
+    return datetime.fromtimestamp(ms / 1000, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def fetch_candles(granularity, count):
+    """Completed mid-price candles: [ts_ms, open, high, low, close, tick_volume]."""
+    body = oanda_get("candles", {"granularity": granularity, "count": count, "price": "M"})
+    rows = []
+    for c in body.get("candles", []):
+        if not c.get("complete"):
+            continue  # the current candle is still changing
+        m = c["mid"]
+        rows.append([oanda_time_ms(c["time"]), round(float(m["o"]), 5), round(float(m["h"]), 5),
+                     round(float(m["l"]), 5), round(float(m["c"]), 5), int(c.get("volume", 0))])
+    return rows
+
+
+def update_oanda_volume():
+    old = read_json(VOLUME_FILE, {})
+    now_ms = time.time() * 1000
+    h1 = {r[0]: r for r in old.get("h1", [])}
+    enough = h1 and now_ms - min(h1) > (H1_KEEP_DAYS - 2) * 86400000 and now_ms - max(h1) < 10 * 86400000
+    for r in fetch_candles("H1", H1_UPDATE_COUNT if enough else H1_FIRST_COUNT):
+        h1[r[0]] = r
+    m15 = {r[0]: r for r in old.get("m15", [])}
+    for r in fetch_candles("M15", M15_COUNT):
+        m15[r[0]] = r
+    h1_rows = sorted(r for t, r in h1.items() if t >= now_ms - H1_KEEP_DAYS * 86400000)
+    m15_rows = sorted(r for t, r in m15.items() if t >= now_ms - M15_KEEP_DAYS * 86400000)
+    if not h1_rows:
+        raise ValueError("no OANDA H1 candles")
+    write_rows_file(VOLUME_FILE, {
+        "instrument": "EUR_CHF", "source": "OANDA v3 REST API (practice), mid prices",
+        "unit": "tick volume (number of price updates in the candle)", "generated_utc": utc_now_str(),
+        "columns": ["ts_ms", "open", "high", "low", "close", "volume"]}, {"h1": h1_rows, "m15": m15_rows})
+    print(f"OANDA candles: {len(h1_rows)} H1, {len(m15_rows)} M15, latest close {h1_rows[-1][4]}")
+
+
+def position_point(book):
+    """[hour_ms, price, long_pct, short_pct]: share of OANDA client positions that are long / short,
+    summed over all price buckets (the two add up to ~100)."""
+    hour = oanda_time_ms(book["time"]) // 3600000 * 3600000
+    longs = sum(float(b["longCountPercent"]) for b in book["buckets"])
+    shorts = sum(float(b["shortCountPercent"]) for b in book["buckets"])
+    return [hour, round(float(book["price"]), 5), round(longs, 2), round(shorts, 2)]
+
+
+def fx_market_open(ms):
+    """Rough FX trading week: Sunday 21:00 UTC to Friday 21:00 UTC (books don't change on weekends)."""
+    t = datetime.fromtimestamp(ms / 1000, timezone.utc)
+    wd, h = t.weekday(), t.hour
+    return not (wd == 5 or (wd == 4 and h >= 21) or (wd == 6 and h < 21))
+
+
+def update_oanda_positions():
+    old = read_json(POSITIONS_FILE, {})
+    rows = {r[0]: r for r in old.get("rows", [])}
+    book = oanda_get("positionBook")["positionBook"]
+    rows[position_point(book)[0]] = position_point(book)
+    price = float(book["price"])
+    snapshot = {"time": book["time"], "price": price, "bucket_width": float(book["bucketWidth"]),
+                "range_pct": POSITIONS_SNAPSHOT_RANGE * 100,
+                "buckets": [{"price": float(b["price"]), "long_pct": float(b["longCountPercent"]),
+                             "short_pct": float(b["shortCountPercent"])}
+                            for b in book["buckets"]
+                            if abs(float(b["price"]) - price) / price <= POSITIONS_SNAPSHOT_RANGE]}
+
+    # Backfill: OANDA serves past snapshots (?time=), so the 7D/30D history doesn't take a month
+    # to build up. A few per run, newest gaps first, one every POSITIONS_BACKFILL_STEP_H hours.
+    step = POSITIONS_BACKFILL_STEP_H * 3600000
+    now_hour = int(time.time() // 3600 * 3600000)
+    start = now_hour - POSITIONS_KEEP_DAYS * 86400000
+    have = {t // step for t in rows}
+    missing = [t for t in range(now_hour // step * step, start, -step) if t // step not in have and fx_market_open(t)]
+    for t in missing[:POSITIONS_BACKFILL_PER_RUN]:
+        try:
+            past = oanda_get("positionBook", {"time": oanda_iso(t)})["positionBook"]
+        except Exception as ex:
+            print(f"OANDA position history stopped at {oanda_iso(t)}: {ex}")
+            break
+        p = position_point(past)
+        rows[p[0]] = p
+        time.sleep(0.1)
+
+    kept = sorted(r for t, r in rows.items() if t >= start)
+    write_rows_file(POSITIONS_FILE, {
+        "instrument": "EUR_CHF", "source": "OANDA v3 REST API (practice), client position book",
+        "generated_utc": utc_now_str(), "snapshot": snapshot,
+        "columns": ["ts_ms", "price", "long_pct", "short_pct"]}, {"rows": kept})
+    last = kept[-1]
+    print(f"OANDA positions: {len(kept)} points, latest {last[2]}% long / {last[3]}% short")
+
+
+# ---------------------------------------------------------------- ECB and SNB data portals
+
+def ecb_series(key, start):
+    """{period: value} of one ECB series. Daily periods are YYYY-MM-DD, monthly YYYY-MM."""
+    res = requests.get(ECB_API + key, params={"format": "csvdata", "detail": "dataonly", "startPeriod": start},
+                       headers=HTTP_HEADERS, timeout=60)
+    res.raise_for_status()
     out = {}
-    for year in years:
-        res = requests.get(TREASURY_URL.format(year=year, kind=kind), headers=HTTP_HEADERS, timeout=40)
-        res.raise_for_status()
-        for row in csv.DictReader(io.StringIO(res.text)):
-            value = (row.get(column) or "").strip()
-            if not value:
-                continue
-            date = datetime.strptime(row["Date"], "%m/%d/%Y").date().isoformat()
-            out[date] = float(value)
+    for row in csv.DictReader(io.StringIO(res.text)):
+        if row.get("OBS_VALUE"):
+            out[row["TIME_PERIOD"]] = float(row["OBS_VALUE"])
     return out
 
 
+def snb_cube(cube, dim_sel, from_date):
+    """{(dimension codes...): {date: value}} from an SNB data portal cube (CSV, ';'-separated)."""
+    res = requests.get(f"{SNB_API}{cube}/data/csv/en", params={"dimSel": dim_sel, "fromDate": from_date},
+                       headers=HTTP_HEADERS, timeout=60)
+    res.raise_for_status()
+    rows = [r for r in csv.reader(io.StringIO(res.text.lstrip("﻿")), delimiter=";") if r]
+    start = next(i for i, r in enumerate(rows) if r[0] == "Date") + 1
+    out = {}
+    for r in rows[start:]:
+        if r[-1].strip():  # some cubes list every day but only carry values on reference dates
+            out.setdefault(tuple(r[1:-1]), {})[r[0]] = float(r[-1])
+    return out
+
+
+def latest(points):
+    if not points:
+        return None
+    d = max(points)
+    return {"date": d, "value": points[d]}
+
+
 def update_macro():
-    if read_json(MACRO_FILE, {}).get("series") and data_age_hours(MACRO_FILE) < MACRO_REFRESH_HOURS:
+    if read_json(MACRO_FILE, {}).get("rows") and data_age_hours(MACRO_FILE) < MACRO_REFRESH_HOURS:
+        return
+    start = (datetime.now(timezone.utc) - timedelta(days=MACRO_HISTORY_DAYS)).date().isoformat()
+    ecb = {name: ecb_series(key, start[:7] if name == "eu_hicp" else start) for name, key in ECB_SERIES.items()}
+    yields = snb_cube("rendeiduebd", "D0(CHF),D1(2J,10J)", start)        # Swiss Confederation bonds, daily
+    rates = snb_cube("snbgwdzid", "D0(LZ,SARON)", start)                 # SNB policy rate, SARON, daily
+    cpi = snb_cube("plkoprinfla", "D0(TLK)", start[:7])                  # Swiss CPI, annual change, monthly
+    ch = {"ch_2y": yields.get(("CHF", "2J"), {}), "ch_10y": yields.get(("CHF", "10J"), {})}
+    if not ecb["eu_2y"] or not ch["ch_2y"]:
+        raise ValueError("ECB or SNB yield data missing")
+
+    def val(series, d):
+        v = series.get(d)
+        return None if v is None else round(v, 4)
+
+    def spread(a, b):
+        return None if a is None or b is None else round(a - b, 4)
+
+    rows = []
+    for d in sorted(set(ecb["eu_2y"]) | set(ecb["eu_10y"]) | set(ch["ch_2y"]) | set(ch["ch_10y"])):
+        if d < start:
+            continue
+        e2, c2, e10, c10 = val(ecb["eu_2y"], d), val(ch["ch_2y"], d), val(ecb["eu_10y"], d), val(ch["ch_10y"], d)
+        rows.append({"date": d, "eu_2y": e2, "ch_2y": c2, "spread_2y": spread(e2, c2),
+                     "eu_10y": e10, "ch_10y": c10, "spread_10y": spread(e10, c10)})
+
+    series = {
+        "ecb_dfr": ("ECB deposit facility rate", ecb["ecb_dfr"]),
+        "snb_rate": ("SNB policy rate", rates.get(("LZ",), {})),
+        "saron": ("SARON", rates.get(("SARON",), {})),
+        "eu_hicp": ("Euro area HICP inflation (YoY)", ecb["eu_hicp"]),
+        "ch_cpi": ("Swiss CPI inflation (YoY)", cpi.get(("TLK",), {})),
+    }
+    write_json(MACRO_FILE, {
+        "generated_utc": utc_now_str(),
+        "sources": {
+            "eu_2y, eu_10y": "ECB Data Portal, euro area AAA government bond yield curve (spot rates)",
+            "ch_2y, ch_10y": "SNB Data Portal, cube rendeiduebd (spot rates on Swiss Confederation bonds)",
+            "ecb_dfr, eu_hicp": "ECB Data Portal", "snb_rate, saron": "SNB Data Portal, cube snbgwdzid",
+            "ch_cpi": "SNB Data Portal, cube plkoprinfla (SFSO national CPI)"},
+        "unit": "%",
+        "rows": rows,
+        "latest": {k: latest(pts) for k, (_, pts) in series.items()},
+        "series": {k: {"label": label, "unit": "%", "points": [[d, v] for d, v in sorted(pts.items())]}
+                   for k, (label, pts) in series.items()},
+    })
+    last = next((r for r in reversed(rows) if r["spread_2y"] is not None), {})
+    print(f"Macro: {len(rows)} days, 2Y spread {last.get('spread_2y')} on {last.get('date')}")
+
+
+def update_snb():
+    if read_json(SNB_FILE, {}).get("weeks") and data_age_hours(SNB_FILE) < SNB_REFRESH_HOURS:
         return
     now = datetime.now(timezone.utc)
-    years = sorted({now.year, (now - timedelta(days=MACRO_HISTORY_DAYS)).year})
-    real = fetch_treasury_column("daily_treasury_real_yield_curve", "10 YR", years)
-    nominal = fetch_treasury_column("daily_treasury_yield_curve", "10 Yr", years)
-    start = (now - timedelta(days=MACRO_HISTORY_DAYS)).date().isoformat()
-    dates = sorted(d for d in real if d >= start)
-    series = {
-        "REAL10": {"label": "US 10Y real yield (TIPS)", "unit": "%",
-                   "points": [[d, real[d]] for d in dates]},
-        # breakeven = nominal 10Y yield minus real 10Y yield, same day
-        "BE10": {"label": "US 10Y breakeven inflation", "unit": "%",
-                 "points": [[d, round(nominal[d] - real[d], 2)] for d in dates if d in nominal]},
-    }
-    if not series["REAL10"]["points"]:
-        raise ValueError("no Treasury real yield data")
-    write_json(MACRO_FILE, {"generated_utc": utc_now_str(), "source": "U.S. Department of the Treasury",
-                            "series": series})
-    last = series["REAL10"]["points"][-1]
-    print(f"Treasury: 10Y real yield {last[1]}% on {last[0]}")
+    # 52 extra weeks so the year-on-year change exists for every stored week
+    start = (now - timedelta(weeks=SNB_KEEP_WEEKS + 56)).date().isoformat()
+    sight = snb_cube("snbgwdchfsgw", "D0(TG,GI,UEB)", start)
+    total, domestic, other = sight.get(("TG",), {}), sight.get(("GI",), {}), sight.get(("UEB",), {})
+    dates = sorted(total)
+    if not dates:
+        raise ValueError("no SNB sight deposit data")
 
+    def delta(series, i, back):
+        if i < back:
+            return None
+        a, b = series.get(dates[i]), series.get(dates[i - back])
+        return None if a is None or b is None else round(a - b, 1)
 
-# ---------------------------------------------------------------- OKX taker buy/sell volume
+    weeks = [{"date": d, "total": total[d], "domestic": domestic.get(d), "other": other.get(d),
+              "wow_delta": delta(total, i, 1), "delta_4w": delta(total, i, 4), "yoy_delta": delta(total, i, 52),
+              "domestic_wow_delta": delta(domestic, i, 1), "domestic_delta_4w": delta(domestic, i, 4)}
+             for i, d in enumerate(dates)][-SNB_KEEP_WEEKS:]
 
-def write_taker_file(rows):
-    """One row per line so each hourly update is a small git diff."""
-    lines = ",\n".join(json.dumps(r, separators=(",", ":")) for r in rows)
-    with open(TAKER_FILE, "w", encoding="utf-8") as f:
-        f.write('{"inst":"%s","unit":"contracts","columns":["ts_ms","taker_sell","taker_buy"],"rows":[\n%s\n]}\n'
-                % (TAKER_INST, lines))
-
-
-def update_taker_volume():
-    stored = {r[0]: r for r in read_json(TAKER_FILE, {}).get("rows", [])}
-    newest_stored = max(stored) if stored else 0
-    # only completed hours: the current hour is still changing
-    current_hour = int(time.time() // 3600 * 3600 * 1000)
-    fetched, end = {}, ""
-    for _ in range(TAKER_MAX_PAGES):
-        params = {"instId": TAKER_INST, "period": "1H", "limit": "100"}
-        if end:
-            params["end"] = end
-        res = requests.get(TAKER_URL, params=params, headers=HTTP_HEADERS, timeout=20)
-        res.raise_for_status()
-        body = res.json()
-        if body.get("code") != "0":
-            raise ValueError(body.get("msg") or "OKX error")
-        page = body.get("data") or []
-        if not page:
-            break
-        for ts, sell, buy in page:
-            ts = int(ts)
-            if ts < current_hour:
-                fetched[ts] = [ts, round(float(sell)), round(float(buy))]
-        end = page[-1][0]
-        if int(end) <= newest_stored:
-            break  # reached hours we already have
-        time.sleep(0.45)  # OKX allows 5 requests per 2 s on this endpoint
-    merged = {**stored, **fetched}
-    cutoff = (time.time() - TAKER_KEEP_DAYS * 86400) * 1000
-    rows = sorted(r for ts, r in merged.items() if ts >= cutoff)
-    if rows != sorted(stored.values()):
-        write_taker_file(rows)
-        print(f"Taker volume: {len(rows)} hours stored ({len(rows) - len(stored)} new)")
-
-
-# ---------------------------------------------------------------- COMEX gold futures volume
-
-def fetch_index_closes(since_ms):
-    """{hour_ms: close} of the OKX XAU/USD spot index for completed hours since since_ms."""
-    closes, after = {}, ""
-    for _ in range(30):  # 100 hours per page, ~3 months at most
-        params = {"instId": "XAU-USD", "bar": "1H", "limit": "100"}
-        if after:
-            params["after"] = after
-        res = requests.get(OKX_INDEX_URL, params=params, headers=HTTP_HEADERS, timeout=20)
-        res.raise_for_status()
-        page = res.json().get("data") or []
-        if not page:
-            break
-        for r in page:
-            closes[int(r[0])] = float(r[4])
-        after = page[-1][0]
-        if int(after) <= since_ms:
-            break
-        time.sleep(0.12)
-    return closes
-
-
-def write_comex_file(rows):
-    """One row per line so each update is a small git diff."""
-    lines = ",\n".join(json.dumps(r, separators=(",", ":")) for r in rows)
-    with open(COMEX_FILE, "w", encoding="utf-8") as f:
-        f.write('{"symbol":"GC=F","source":"Yahoo Finance","unit":"contracts (100 oz)",'
-                '"note":"low/high shifted by each hour\'s futures-minus-spot gap",'
-                '"columns":["ts_ms","low_spot","high_spot","volume"],"rows":[\n%s\n]}\n' % lines)
-
-
-def update_comex():
-    stored = {r[0]: r for r in read_json(COMEX_FILE, {}).get("rows", [])}
-    newest = max(stored) if stored else 0
-    # small request once history exists; 3 months on the first run
-    rng = "5d" if newest and time.time() * 1000 - newest < 4 * 86400000 else "3mo"
-    res = requests.get(COMEX_URL, params={"range": rng, "interval": "1h"}, headers=HTTP_HEADERS, timeout=30)
-    res.raise_for_status()
-    result = res.json()["chart"]["result"][0]
-    quote = result["indicators"]["quote"][0]
-    now_ms = time.time() * 1000
-    candles = []
-    for ts, high, low, close, vol in zip(result["timestamp"], quote["high"], quote["low"],
-                                         quote["close"], quote["volume"]):
-        ts_ms = ts * 1000
-        # completed hourly candles only, with volume, and not already stored
-        if ts % 3600 or ts_ms + 3600000 > now_ms or not vol or None in (high, low, close) or ts_ms in stored:
-            continue
-        candles.append((ts_ms, high, low, close, vol))
-    if not candles:
-        return
-    index = fetch_index_closes(min(c[0] for c in candles))
-    for ts_ms, high, low, close, vol in candles:
-        spot = index.get(ts_ms)
-        if spot is None:
-            continue
-        basis = close - spot  # futures premium over spot at that hour
-        stored[ts_ms] = [ts_ms, round(low - basis, 2), round(high - basis, 2), int(vol)]
-    cutoff = now_ms - COMEX_KEEP_DAYS * 86400000
-    rows = sorted(r for ts, r in stored.items() if ts >= cutoff)
-    write_comex_file(rows)
-    print(f"COMEX volume: {len(rows)} hours stored, latest {datetime.fromtimestamp(rows[-1][0] / 1000, timezone.utc):%Y-%m-%d %H:%M} UTC")
+    fx_start = (now - timedelta(days=SNB_FX_MONTHS * 31)).strftime("%Y-%m")
+    fx = snb_cube("snbbipo", "D0(D)", fx_start).get(("D",), {})
+    write_json(SNB_FILE, {
+        "generated_utc": utc_now_str(),
+        "source": "SNB Data Portal, cubes snbgwdchfsgw (sight deposits) and snbbipo (balance sheet)",
+        "unit": "CHF million",
+        "note": "Weekly data, dated by the Friday reference date; published on Mondays.",
+        "weeks": weeks,
+        "fx_investments": {"label": "SNB foreign currency investments (month end)", "unit": "CHF million",
+                           "points": [[d, round(v, 1)] for d, v in sorted(fx.items())]},
+    })
+    w = weeks[-1]
+    print(f"SNB: sight deposits {w['total']:.0f} CHF mn on {w['date']} (w/w {w['wow_delta']})")
 
 
 # ---------------------------------------------------------------- analysis & commentary
 #
-# Gold market analysis written by analysts, listed as published (no clustering, no AI summary).
-# Publishers with an RSS feed or crawlable pages are read directly (with a teaser text);
-# the rest come via Google News (title only).
+# EUR/CHF, SNB and ECB analysis written by analysts, listed as published (no clustering, no AI summary).
+# Publishers with an RSS feed are read directly (with a teaser text); the rest come via Google News (title only).
 
 ANALYSIS_FILE = "analysis.json"
 ANALYSIS_KEEP_DAYS = 7
 ANALYSIS_TEASER_CHARS = 320
-BROWSER_HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                                 "(KHTML, like Gecko) Chrome/130.0 Safari/537.36"}
 
 # (publisher, RSS feed, only items by this author or None); Investing.com feeds have no teaser
 ANALYSIS_FEEDS = [
     ("ING Think", "https://think.ing.com/rss/", None),
     ("FXEmpire", "https://www.fxempire.com/api/v1/en/articles/rss/forecasts", None),
-    ("Investing.com", "https://www.investing.com/rss/commodities.rss", None),      # analysis & opinion
-    ("Investing.com", "https://www.investing.com/rss/news_11.rss", "Investing.com"),  # own daily reports, not wires
+    ("Investing.com", "https://www.investing.com/rss/forex.rss", None),            # forex analysis & opinion
+    ("Investing.com", "https://www.investing.com/rss/news_1.rss", "Investing.com"),  # own reports, not wires
 ]
-# Kitco has no RSS feed; its listing pages are crawlable (robots.txt allows all).
-KITCO_PAGES = [
-    ("https://www.kitco.com/opinion/", r"/opinion/\d{4}-\d{2}-\d{2}/[a-z0-9-]+"),
-    ("https://www.kitco.com/news/", r"/news/(?:article|off-the-wire)/\d{4}-\d{2}-\d{2}/[a-z0-9-]+"),
-]
-KITCO_MAX_NEW_PER_RUN = 20
-# Google News for publishers without a usable feed (FXStreet and StoneX block direct access)
+# Google News for publishers without a usable feed (FXStreet blocks direct access)
 ANALYSIS_QUERIES = [
-    "gold (site:fxstreet.com OR site:stonex.com)",
-    "(gold OR commodities OR metals) (site:home.saxo OR site:gold.org)",
-    'gold (outlook OR forecast OR analysis OR "week ahead" OR weekly)',
+    '(EUR/CHF OR "Swiss franc" OR SNB OR ECB) (site:fxstreet.com OR site:home.saxo)',
+    '(EUR/CHF OR "Swiss franc" OR SNB OR ECB) (Commerzbank OR "Danske Bank" OR MUFG)',
+    '"EUR/CHF" (outlook OR analysis OR "week ahead" OR weekly)',
 ]
 # publisher names as Google News reports them -> name shown on the site
 ANALYSIS_PUBLISHERS = {
-    "kitco": "Kitco", "investing.com": "Investing.com", "fxstreet": "FXStreet", "fxempire": "FXEmpire",
-    "ing think": "ING Think", "saxo": "Saxo", "world gold council": "World Gold Council",
-    "stonex": "StoneX", "investinglive": "investingLive", "reuters": "Reuters", "bloomberg": "Bloomberg",
-    "cnbc": "CNBC", "marketwatch": "MarketWatch", "barron's": "Barron's", "financial times": "Financial Times",
-    "wsj": "WSJ", "the wall street journal": "WSJ", "mining.com": "Mining.com",
+    "investing.com": "Investing.com", "fxstreet": "FXStreet", "fxempire": "FXEmpire", "ing think": "ING Think",
+    "saxo": "Saxo", "commerzbank": "Commerzbank", "danske bank": "Danske Bank", "mufg": "MUFG",
+    "mufg research": "MUFG", "investinglive": "investingLive", "forexlive": "investingLive",
+    "reuters": "Reuters", "bloomberg": "Bloomberg", "cnbc": "CNBC", "financial times": "Financial Times",
+    "marketscreener": "MarketScreener",
 }
-ANALYSIS_TOPIC_RE = re.compile(r"\b(gold|bullion|xau|precious metals?|metals?|silver|commodit\w*)\b", re.IGNORECASE)
+ANALYSIS_TOPIC_RE = re.compile(
+    r"\b(eur/?chf|usd/?chf|chf|swiss francs?|snb|swiss national bank|schlegel|switzerland|swiss"
+    r"|ecb|european central bank|lagarde|eurozone|euro ?area)\b", re.IGNORECASE)
 # landing pages, ads, SEO price pages, filings and equity market wraps are not analysis
-ANALYSIS_JUNK_RE = re.compile(r"trade gold on|news, analysis & commentary|methodology|price today|prices today"
-                              r"|current price of|live price|price chart|how to buy|best way to buy"
+ANALYSIS_JUNK_RE = re.compile(r"trade (?:forex|eur/chf) on|news, analysis & commentary|methodology"
+                              r"|price today|live price|price chart|live rate|how to buy|best way to buy"
                               r"|^form \d|\|.*\|"
                               r"|\b(ftse|tsx|asx|nikkei|dax|stoxx|sensex|nifty)\b",
                               re.IGNORECASE)
@@ -280,7 +391,6 @@ def clean_teaser(text):
     s = html.unescape(html.unescape(text or ""))
     s = re.sub(r"<[^>]+>", " ", s)
     s = re.sub(r"\.[a-z][\w-]*[^{}]*\{[^}]*\}", " ", s)          # inline CSS that leaks into descriptions
-    s = re.sub(r"^\s*\(Kitco [A-Za-z]+\)\s*-\s*", "", s)           # "(Kitco News) - " prefix
     s = re.sub(r"([a-z0-9][.!?”\"])([A-Z])", r"\1 \2", s)          # "published.The" -> "published. The"
     s = re.sub(r"\s+", " ", s).strip()
     if len(s) > ANALYSIS_TEASER_CHARS:
@@ -291,12 +401,6 @@ def clean_teaser(text):
 def analysis_publisher(name):
     key = re.sub(r"\s+(uk|india|south africa|nigeria|australia|canada)$", "", name.strip().lower())
     return ANALYSIS_PUBLISHERS.get(key)
-
-
-def page_meta(page, key):
-    m = (re.search(r'<meta[^>]+(?:property|name)="%s"[^>]+content="([^"]*)"' % re.escape(key), page)
-         or re.search(r'<meta[^>]+content="([^"]*)"[^>]+(?:property|name)="%s"' % re.escape(key), page))
-    return html.unescape(m.group(1)) if m else ""
 
 
 def collect_feeds(add):
@@ -318,35 +422,6 @@ def collect_feeds(add):
                     teaser=teaser, author=(e.get("author") or "").strip(), ai=ai, topic_text=f"{title} {teaser}")
         except Exception as ex:
             print(f"Analysis feed {source} failed: {type(ex).__name__}")
-
-
-def collect_kitco(add, known_links):
-    new_links = []
-    for page_url, pattern in KITCO_PAGES:
-        try:
-            res = requests.get(page_url, headers=BROWSER_HEADERS, timeout=20)
-            res.raise_for_status()
-            for path in dict.fromkeys(re.findall(pattern, res.text)):
-                link = "https://www.kitco.com" + path
-                if link not in known_links and link not in new_links:
-                    new_links.append(link)
-        except Exception as ex:
-            print(f"Kitco listing {page_url} failed: {type(ex).__name__}")
-    for link in new_links[:KITCO_MAX_NEW_PER_RUN]:
-        try:
-            page = requests.get(link, headers=BROWSER_HEADERS, timeout=20).text
-            title = page_meta(page, "og:title")
-            published = page_meta(page, "article:published_time")
-            try:
-                ts = datetime.fromisoformat(published.replace("Z", "+00:00")).timestamp()
-            except ValueError:
-                ts = time.time()
-            authors = re.findall(r'"author[s]?"\s*:\s*\[?\s*\{[^}]*?"name"\s*:\s*"([^"]+)"', page)
-            add(title, "Kitco", link, ts, teaser=clean_teaser(page_meta(page, "description")),
-                author=authors[0] if authors else "", kind="commentary" if "/opinion/" in link else "")
-            time.sleep(0.3)
-        except Exception as ex:
-            print(f"Kitco article failed: {type(ex).__name__}")
 
 
 def collect_google_news(add):
@@ -374,9 +449,12 @@ def collect_google_news(add):
 
 
 def update_analysis():
-    # re-apply the junk filter to stored items too, so filter changes take effect immediately
-    stored = {i["key"]: i for i in read_json(ANALYSIS_FILE, {}).get("items", [])
-              if not ANALYSIS_JUNK_RE.search(i["title"])}
+    old = read_json(ANALYSIS_FILE, {})
+    # items saved by another site (the gold terminal) are dropped; the junk and topic filters are
+    # re-applied to stored items too, so filter changes take effect immediately
+    stored = {} if old.get("site") != "eurchf" else {
+        i["key"]: i for i in old.get("items", [])
+        if not ANALYSIS_JUNK_RE.search(i["title"]) and ANALYSIS_TOPIC_RE.search(f"{i['title']} {i.get('teaser', '')}")}
     added = 0
 
     def add(title, source, link, ts, teaser="", author="", ai=False, kind="", topic_text=None):
@@ -384,27 +462,35 @@ def update_analysis():
         if not title or ANALYSIS_JUNK_RE.search(title) or not ANALYSIS_TOPIC_RE.search(topic_text or title):
             return
         key = title_key(title)
-        old = stored.get(key)
-        if old and (old.get("teaser") or not teaser):
+        old_item = stored.get(key)
+        if old_item and (old_item.get("teaser") or not teaser):
             return  # already have it (same story via several sources): keep the version with a teaser
         stored[key] = {"key": key, "title": title, "source": source, "link": link,
                        "ts": int(min(ts, time.time())), "teaser": teaser, "author": author,
                        "ai": ai, "kind": kind}
-        added += 0 if old else 1
+        added += 0 if old_item else 1
 
     collect_feeds(add)
-    collect_kitco(add, {i["link"] for i in stored.values()})
     collect_google_news(add)
     cutoff = time.time() - ANALYSIS_KEEP_DAYS * 86400
     items = sorted((i for i in stored.values() if i["ts"] >= cutoff), key=lambda i: -i["ts"])
-    write_json(ANALYSIS_FILE, {"generated_utc": utc_now_str(), "items": items})
+    write_json(ANALYSIS_FILE, {"site": "eurchf", "generated_utc": utc_now_str(), "items": items})
     with_teaser = sum(1 for i in items if i.get("teaser"))
     print(f"Analysis: {len(items)} articles in the last {ANALYSIS_KEEP_DAYS} days ({added} new, {with_teaser} with teaser)")
 
 
 def run_all():
-    for job in (update_macro, update_taker_volume, update_comex, update_analysis):
+    jobs = [update_macro, update_snb, update_analysis]
+    if os.environ.get("OANDA_API_KEY"):
+        jobs[:0] = [update_oanda_volume, update_oanda_positions]
+    else:
+        print("OANDA_API_KEY missing: OANDA candles and positions skipped")
+    for job in jobs:
         try:
             job()
         except Exception as ex:
             print(f"{job.__name__} failed: {ex}")
+
+
+if __name__ == "__main__":
+    run_all()

@@ -1,16 +1,15 @@
-"""News pipeline for the gold terminal.
+"""News pipeline for the EUR/CHF terminal.
 
 Every run (triggered every 15 min):
-  1. Fetch RSS feeds (publisher feeds + Google News searches).
-  2. Keep articles that mention gold-relevant topics (keyword filter).
+  1. Fetch RSS feeds (official SNB/ECB feeds, publisher feeds, Google News searches).
+  2. Keep articles that mention EUR/CHF-relevant topics (keyword filter).
   3. Group articles about the same event into clusters (sentence embeddings).
   4. Have Gemini write a strictly factual summary for new/updated clusters.
   5. Write data.json for the website.
-It also saves a snapshot of OANDA's public order book (oanda_book.json),
+It also saves a snapshot of OANDA's public EUR/CHF order book (oanda_book.json),
 which OANDA itself only refreshes every 20 minutes.
 
-Market prices and exchange order books are NOT fetched here: the website
-loads them live in the browser.
+Live prices are NOT fetched here: the website loads them in the browser.
 """
 import calendar
 import hashlib
@@ -29,6 +28,12 @@ import requests
 
 DATA_FILE = "data.json"
 OANDA_FILE = "oanda_book.json"
+SITE = "eurchf"             # data.json files written for another site (the gold terminal) are discarded
+
+OANDA_API = "https://api-fxpractice.oanda.com/v3/instruments/EUR_CHF"
+# EUR/CHF moves ~5-8 % in a year, so +-6 % would cover a whole year of client orders and
+# flatten the shares near spot. Keep only the buckets within +-2 % of the current price.
+OANDA_BOOK_RANGE = 0.02
 
 RETENTION_HOURS = 48        # clusters older than this (since last article) are dropped
 JOIN_WINDOW_HOURS = 12      # an article may only join a cluster updated within this window
@@ -36,8 +41,8 @@ SIM_THRESHOLD = 0.62        # cosine similarity to a cluster's centroid needed t
 MAX_CLUSTER_SIZE = 40       # beyond this a story continues in a new cluster
 BATCH_SIZE = 6              # clusters per Gemini call
 MAX_BATCHES_PER_RUN = 6
-RELEVANCE_RULES = 2         # bump when the on_topic rules change: recent off-topic stories get re-judged
-SUMMARY_RULES = 2           # bump when the summary rules change: recent stories get rewritten once
+RELEVANCE_RULES = 1         # bump when the on_topic rules change: recent off-topic stories get re-judged
+SUMMARY_RULES = 1           # bump when the summary rules change: recent stories get rewritten once
 TEXT_ARTICLES_PER_STORY = 2  # article texts fetched per story being summarised
 TEXT_CHARS = 1500            # characters of article text given to Gemini per article
 # sites that refuse automated access to article pages (texts can't be fetched)
@@ -58,30 +63,24 @@ def google_news(query):
     return f"https://news.google.com/rss/search?q={q}&hl=en-US&gl=US&ceid=US:en"
 
 
-# Publisher feeds, plus Google News searches. Google News brings in Reuters, AP,
-# Bloomberg, FT, Kitco etc. and outlets whose own feeds block bots (Times of Israel, Arab News).
+# Official central bank feeds, publisher feeds, plus Google News searches. Google News brings in
+# Reuters, Bloomberg, FT, SWI swissinfo.ch (whose own RSS feeds were shut down) and others.
 FEEDS = {
+    "SNB": "https://www.snb.ch/public/rss/en/news",
+    "ECB Press": "https://www.ecb.europa.eu/rss/press.html",
+    "ECB Statistics": "https://www.ecb.europa.eu/rss/statpress.html",
     "CNBC Economy": "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=20910258",
-    "Investing.com": "https://www.investing.com/rss/news_11.rss",
+    "CNBC Europe": "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=19794221",
+    "Euronews Business": "https://www.euronews.com/rss?level=vertical&name=business",
     "Investing.com Forex": "https://www.investing.com/rss/news_1.rss",
-    "Investing.com Stock Market": "https://www.investing.com/rss/news_25.rss",
     "Investing.com Economy": "https://www.investing.com/rss/news_14.rss",
     "Investing.com Economic Data": "https://www.investing.com/rss/news_95.rss",
-    "CNBC Technology": "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=19854910",
-    "Al Jazeera": "https://www.aljazeera.com/xml/rss/all.xml",
-    "Middle East Eye": "https://www.middleeasteye.net/rss",
-    "Tehran Times": "https://www.tehrantimes.com/rss",
-    "Mehr News": "https://en.mehrnews.com/rss",
-    "GN Gold": google_news('gold price OR bullion OR "precious metals"'),
-    "GN Fed & Rates": google_news('"Federal Reserve" OR FOMC OR Powell OR "Treasury yields"'),
-    "GN US Data": google_news('"consumer prices" OR "nonfarm payrolls" OR "jobs report" OR "PCE inflation" OR "US GDP"'),
-    "GN Central Banks": google_news('"central bank" gold OR ECB OR "Bank of Japan" OR PBOC'),
-    "GN Oil": google_news('"oil prices" OR OPEC OR Brent crude'),
-    "GN Middle East": google_news('Iran OR Israel OR Hormuz OR Houthi OR "Red Sea"'),
-    "GN Times of Israel": google_news("site:timesofisrael.com"),
-    "GN Arab News": google_news("site:arabnews.com"),
-    "GN AI & Tech": google_news('Nvidia OR "AI chips" OR semiconductors OR OpenAI OR "AI spending" OR "data centers"'),
-    "GN Stock Markets": google_news('"stock market" OR Nasdaq OR "S&P 500" OR "Wall Street"'),
+    "GN Swiss Franc": google_news('EUR/CHF OR "Swiss franc" OR CHF'),
+    "GN SNB & Swiss Macro": google_news('"Swiss National Bank" OR "Martin Schlegel" OR "SNB sight deposits" OR "Swiss inflation" OR "Swiss economy"'),
+    "GN ECB & Eurozone": google_news('ECB OR "European Central Bank" OR Lagarde OR "eurozone inflation" OR HICP'),
+    "GN EU Bonds & Data": google_news('"Bund yield" OR "OAT spread" OR "eurozone PMI" OR "German economy" OR IFO OR ZEW'),
+    "GN Safe Haven": google_news('"safe haven" AND ("Swiss franc" OR CHF)'),
+    "GN SWI swissinfo": google_news("site:swissinfo.ch (economy OR franc OR SNB OR inflation OR tariffs OR banks)"),
 }
 
 # Google News returns hundreds of publishers, many of them SEO sites, broker promos and
@@ -89,79 +88,66 @@ FEEDS = {
 # (matched case-insensitively, ignoring a trailing ".com"). Direct feeds above are always accepted.
 GOOGLE_NEWS_PUBLISHERS = {
     # wires & business press
-    "reuters", "bloomberg", "associated press", "ap news", "financial times", "wsj",
+    "reuters", "bloomberg", "associated press", "ap news", "financial times", "ft", "wsj",
     "the wall street journal", "cnbc", "marketwatch", "barron's", "the economist", "nikkei asia",
-    "kitco", "mining", "mining weekly", "world gold council", "oilprice", "s&p global",
-    "argus media", "gcaptain", "lloyd's list", "tradewinds news", "investing", "yahoo finance",
-    "morningstar", "axios", "politico", "fortune", "business insider", "investor's business daily",
-    # tech press
-    "techcrunch", "the verge", "the information", "wired", "ars technica", "semafor",
+    "investing", "yahoo finance", "morningstar", "axios", "fortune", "business insider",
+    "s&p global", "marketscreener", "fxstreet", "forexlive", "investinglive", "ing think",
+    "yahoo finance uk", "the banker", "thebanker", "the globe and mail",
+    # Switzerland
+    "swi swissinfo.ch", "swissinfo.ch", "swissinfo", "finews.com", "finews.ch", "finews.asia",
+    "nzz", "neue zürcher zeitung", "the local switzerland", "the local", "le temps",
+    # Europe
+    "politico europe", "politico.eu", "politico", "euronews", "euractiv", "dw", "deutsche welle",
+    "france 24", "the brussels times", "irish times", "the irish times", "el país", "el pais",
+    "ansa", "kathimerini", "handelsblatt", "handelsblatt global",
+    # central banks & institutions
+    "european central bank", "swiss national bank", "eurostat", "imf", "oecd", "bis",
     # general news
-    "bbc", "the guardian", "the new york times", "the washington post", "npr", "cnn", "nbc news",
-    "cbs news", "abc news", "fox news", "france 24", "dw", "euronews", "south china morning post",
-    "the independent", "the telegraph", "time", "newsweek",
-    # Middle East
-    "the times of israel", "the jerusalem post", "haaretz", "i24news", "arab news", "al jazeera",
-    "al-monitor", "middle east eye", "the national", "thenationalnews", "gulf news", "iran international",
-    "the arab weekly", "the media line", "anadolu ajansı", "anadolu agency", "daily sabah",
+    "bbc", "the guardian", "the new york times", "the washington post", "npr", "cnn",
+    "the independent", "the telegraph", "time", "newsweek", "south china morning post",
 }
 
 # SEO filler and speculation, not news: dropped from every feed.
 FILLER_RE = re.compile(
     r"\b(?:price forecast|price prediction|predictions?:|technical analysis|price today|prices today"
-    r"|price of (?:gold|oil|silver) today|current price of|should you buy|to buy now|best (?:places|way)s? to buy"
-    r"|stocks? to buy|elliott wave|better buy|buy the dip|is it time to (?:buy|sell)|should you sell"
-    r"|top \d+ stocks|millionaire|could make you rich|price target|how to trade|analysts? (?:believe|see|expect)\b.*\bcould\b|could (?:rally|soar|surge|double|triple))\b", re.IGNORECASE)
+    r"|(?:eur/chf|eurchf|usd/chf|eur/usd) (?:forecast|outlook|analysis)|weekly (?:outlook|forecast)"
+    r"|elliott wave|should you buy|to buy now|stocks? to buy|better buy|buy the dip"
+    r"|is it time to (?:buy|sell)|should you sell|top \d+ stocks|millionaire|could make you rich"
+    r"|price target|how to trade|trade idea|trading signal"
+    r"|analysts? (?:believe|see|expect)\b.*\bcould\b|could (?:rally|soar|surge|double|triple|plunge))\b",
+    re.IGNORECASE)
 
 # Outlets editorially controlled by a government. Shown with a label; their claims get attributed.
 STATE_AFFILIATED = {
-    "tehran times", "mehr news", "mehr news agency", "irna", "tasnim", "tasnim news agency",
-    "press tv", "presstv", "fars news", "fars news agency", "irib", "saba", "saba news agency",
-    "al masirah", "rt", "tass", "sputnik", "xinhua", "cgtn", "global times", "china daily",
+    "irna", "tasnim", "tasnim news agency", "press tv", "presstv", "tehran times", "mehr news",
+    "rt", "tass", "sputnik", "xinhua", "cgtn", "global times", "china daily",
     "anadolu ajansı", "anadolu agency", "daily sabah",
 }
 
 KEYWORDS = [
-    # gold & metals
-    r"gold", r"bullion", r"xau", r"precious metals?", r"silver",
-    # rates, dollar, data
-    r"fed", r"federal reserve", r"fomc", r"powell", r"interest rates?", r"rate (?:cut|hike)s?",
-    r"treasur(?:y|ies)", r"yields?", r"dollar", r"dxy", r"inflation", r"cpi", r"pce", r"ppi",
-    r"payrolls?", r"jobs report", r"jobless", r"unemployment", r"gdp", r"recession",
-    r"central banks?", r"ecb", r"bank of japan", r"boj", r"pboc", r"bank of england",
-    r"tariffs?", r"trade war", r"sanctions?", r"debt ceiling", r"shutdown",
-    # energy
-    r"oil", r"crude", r"brent", r"wti", r"opec\+?", r"lng", r"natural gas",
-    # geopolitics
-    r"iran(?:ian)?", r"tehran", r"hormuz", r"irgc", r"israel(?:i)?", r"gaza", r"hezbollah", r"lebanon",
-    r"houthis?", r"yemen", r"red sea", r"bab al-mandab", r"saudi", r"missiles?", r"air ?strikes?",
-    r"drones?", r"ceasefire", r"truce", r"nuclear", r"ukraine", r"russia", r"taiwan", r"war",
-    r"invasion", r"military",
-    # currencies, economy & markets
-    r"euro", r"yen", r"sterling", r"pound", r"yuan", r"renminbi", r"swiss franc", r"forex", r"currenc(?:y|ies)",
-    r"eur/usd", r"usd/jpy", r"gbp/usd", r"usd/chf", r"bitcoin", r"crypto",
-    r"econom(?:y|ic|ies)", r"growth", r"consumer", r"sentiment", r"retail sales", r"spending", r"housing",
-    r"manufacturing", r"pmi", r"ism", r"wages?", r"jobs?", r"labou?r market", r"budget", r"deficit", r"fiscal",
-    r"debt", r"bonds?", r"exports?", r"imports?", r"trade (?:deal|talks|balance|surplus)",
-    r"snb", r"rba", r"boc", r"rbnz", r"ipo",
-    r"stocks?", r"equities", r"shares", r"dow", r"futures", r"earnings", r"selloff", r"sell-off", r"rally",
-    # AI, tech & equity markets
-    r"ai", r"artificial intelligence", r"openai", r"nvidia", r"nvda", r"tsmc", r"amd", r"broadcom",
-    r"semiconductors?", r"chips?", r"chipmakers?", r"data cent(?:er|re)s?", r"hyperscalers?",
-    r"big tech", r"magnificent seven", r"nasdaq", r"s&p 500", r"stock market", r"wall street",
+    # the pair and the franc
+    r"eurchf", r"eur/chf", r"swiss francs?", r"francs?", r"chf", r"usd/chf", r"eur/usd",
+    r"euro", r"safe[- ]havens?", r"interventions?", r"forex", r"currenc(?:y|ies)",
+    # Switzerland
+    r"snb", r"swiss national bank", r"schlegel", r"sight deposits?", r"saron", r"lik", r"seco", r"kof",
+    r"switzerland", r"swiss (?:economy|exports?|government|parliament|banks?|inflation|gdp)",
+    # euro area
+    r"ecb", r"european central bank", r"lagarde", r"eurozone", r"euro ?area", r"hicp", r"eurostat",
+    r"bundesbank", r"ifo", r"zew", r"pmi", r"bunds?", r"oat", r"btps?", r"(?:bond|yield|oat|btp) spreads?",
+    # rates, data, policy
+    r"cpi", r"inflation", r"gdp", r"rate (?:cut|hike)s?", r"interest rates?", r"central banks?",
+    r"yields?", r"bonds?", r"tariffs?", r"recession", r"budget", r"deficit", r"debt",
 ]
 KEYWORD_RE = re.compile(r"\b(?:" + "|".join(KEYWORDS) + r")\b", re.IGNORECASE)
 
-# feeds that only carry market news: no keyword filter
-UNFILTERED_FEEDS = {"Investing.com", "Investing.com Forex", "Investing.com Stock Market",
+# feeds that only carry central bank or market news: no keyword filter (Gemini still judges relevance)
+UNFILTERED_FEEDS = {"SNB", "ECB Press", "ECB Statistics", "Investing.com Forex",
                     "Investing.com Economy", "Investing.com Economic Data"}
 
 TOPICS = [
-    "Gold & Precious Metals", "Fed & US Rates", "Economic Data", "Central Banks",
-    "Oil & Energy", "Middle East", "Trade & Sanctions", "Other Geopolitics",
-    "AI & Tech", "Stock Markets", "Currencies", "Other",
+    "SNB & Swiss Macro", "ECB & Eurozone Macro", "EU Fiscal & Politics",
+    "FX & Positioning", "Global Risk & Safe Haven", "Other",
 ]
-
 
 def passes_filter(text):
     return bool(KEYWORD_RE.search(text)) and not FILLER_RE.search(text)
@@ -332,14 +318,14 @@ def cluster_articles(clusters, new_articles):
 
 # ---------------------------------------------------------------- summaries
 
-PROMPT = """You write summaries for a news panel on a market data terminal. The reader wants facts only.
+PROMPT = """You write summaries for a news panel on a EUR/CHF market data terminal. The reader wants facts only.
 
 Rules:
 - Report only what the articles state. No analysis, no market commentary, no predictions, no statements
-  about what something means for gold, prices or markets (never write things like "safe-haven demand",
-  "bullish", "could weigh on", "investors fear").
+  about what something means for EUR/CHF, the franc, the euro, rates or markets (never write things like
+  "safe-haven demand", "bullish", "could weigh on", "supports the franc", "investors fear").
 - Attribute claims that are not independently confirmed by several outlets ("according to Reuters",
-  "Mehr News reported"). Articles marked STATE-AFFILIATED come from government-controlled media:
+  "the SNB said"). Articles marked STATE-AFFILIATED come from government-controlled media:
   ALWAYS attribute their claims to them by name.
 - If sources contradict each other, give both versions, each attributed.
 - headline: neutral, max 14 words, describes the most recent development.
@@ -350,16 +336,24 @@ Rules:
   Do not repeat the headline's wording. Where only headlines are available, write only what the headlines
   say, even if that is a single sentence. Never add facts that are not in the input.
 - key_points: up to 6 distinct facts, newest first, each starting with "[HH:MM UTC, Source] ".
-- topic: the single best category.
-- on_topic: true for anything a macro or gold trader follows: gold and other commodities, central banks
-  and interest rates, bond markets, currencies (dollar, euro, yen, pound, yuan, franc, crypto), economic data
-  and the economy of any major country, government budgets, debt and fiscal policy, trade policy, stock
-  markets and indices of any country, earnings and major news of large companies, AI and tech developments
-  with market impact, energy, armed conflict, sanctions, elections and politics with economic or security
-  impact.
-  false only for: sports, entertainment, celebrities, culture and religion, lifestyle and travel, local
-  crime and accidents without wider impact, human-interest stories, product reviews, personal-finance tips,
-  stock picks and investing advice, and opinion pieces.
+- topic: the single best category:
+  "SNB & Swiss Macro": SNB decisions, statements and data releases (sight deposits, FX reserves), Swiss
+    inflation, GDP, labour market, trade, SECO/KOF data, Swiss fiscal policy, Swiss banks.
+  "ECB & Eurozone Macro": ECB decisions and speeches, euro area inflation (HICP), GDP, PMI, IFO, ZEW,
+    labour market and other euro area or member-state economic data.
+  "EU Fiscal & Politics": budgets, debt and deficits of EU governments, bond spreads (OAT, BTP, Bund),
+    elections, government crises, EU institutions and EU trade policy.
+  "FX & Positioning": exchange rate moves of the franc and the euro, currency interventions, FX reserves,
+    positioning data (COT, broker positioning), FX market structure.
+  "Global Risk & Safe Haven": global shocks that move money into or out of the franc as a safe haven:
+    major geopolitical escalations, global market sell-offs, US tariffs and trade conflicts, Fed decisions.
+  "Other": anything else.
+- on_topic: true only for news with a direct link to the Swiss franc, the euro, the SNB, the ECB,
+  Swiss or euro area economic data, Swiss or euro area government bonds and their spreads, Swiss or
+  EU fiscal and trade policy, or global risk-off shocks large enough to move safe-haven flows into the franc.
+  false for: news about other countries without a stated link to Switzerland or the euro area, single
+  company news, stock picks and investing advice, opinion pieces, sports, entertainment, culture, lifestyle,
+  travel, local crime and accidents, human-interest stories and product reviews.
 
 Clusters:
 {clusters}
@@ -472,8 +466,7 @@ def fetch_oanda_book():
     if not key:
         return None
     try:
-        res = requests.get("https://api-fxpractice.oanda.com/v3/instruments/XAU_USD/orderBook",
-                           headers={"Authorization": f"Bearer {key}"}, timeout=10)
+        res = requests.get(f"{OANDA_API}/orderBook", headers={"Authorization": f"Bearer {key}"}, timeout=10)
         res.raise_for_status()
         ob = res.json()["orderBook"]
         price = float(ob["price"])
@@ -481,9 +474,11 @@ def fetch_oanda_book():
             {"price": float(b["price"]),
              "long_pct": float(b["longCountPercent"]),
              "short_pct": float(b["shortCountPercent"])}
-            for b in ob["buckets"] if abs(float(b["price"]) - price) / price <= 0.06
+            for b in ob["buckets"] if abs(float(b["price"]) - price) / price <= OANDA_BOOK_RANGE
         ]
-        return {"time": ob["time"], "price": price, "bucket_width": float(ob["bucketWidth"]), "buckets": buckets}
+        return {"instrument": "EUR_CHF", "time": ob["time"], "price": price,
+                "bucket_width": float(ob["bucketWidth"]), "range_pct": OANDA_BOOK_RANGE * 100,
+                "buckets": buckets}
     except Exception as ex:
         print(f"OANDA order book failed: {ex}")
         return None
@@ -495,7 +490,7 @@ def load_clusters():
     try:
         with open(DATA_FILE, encoding="utf-8") as f:
             data = json.load(f)
-        if isinstance(data, dict) and data.get("version") == 2:
+        if isinstance(data, dict) and data.get("version") == 2 and data.get("site") == SITE:
             clusters = data["clusters"]
             if data.get("summary_rules", 1) < SUMMARY_RULES:
                 # summary rules changed: rewrite the summaries of recent on-topic stories once
@@ -535,7 +530,7 @@ def main():
 
     clusters.sort(key=lambda c: -c["last_ts"])
     with open(DATA_FILE, "w", encoding="utf-8") as f:
-        json.dump({"version": 2, "relevance_rules": RELEVANCE_RULES, "summary_rules": SUMMARY_RULES,
+        json.dump({"version": 2, "site": SITE, "relevance_rules": RELEVANCE_RULES, "summary_rules": SUMMARY_RULES,
                    "generated_utc": utc_str(now),
                    "feeds": health, "clusters": clusters},
                   f, ensure_ascii=False, separators=(",", ":"))
@@ -545,7 +540,7 @@ def main():
         with open(OANDA_FILE, "w", encoding="utf-8") as f:
             json.dump(book, f, separators=(",", ":"))
 
-    import extras  # Treasury yields, OKX taker volume for the volume profile
+    import extras  # OANDA candles & positioning, ECB/SNB macro, SNB sight deposits, analysis
     extras.run_all()
     print(f"Done: {len(clusters)} clusters")
 
