@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Rano</title>
+    <link rel="stylesheet" href="style.css">
+    <script src="https://unpkg.com/lightweight-charts@4.1.1/dist/lightweight-charts.standalone.production.js"></script>
+</head>
+<body>
+    <header class="topbar">
+        <div class="topbar-inner">
+            <div class="brand"><span class="brand-mark" aria-hidden="true"></span><span class="brand-name">Rano</span></div>
+            <div class="spot-block" title="Spot gold: OKX XAU/USD index">
+                <span class="spot-label">Spot</span>
+                <span class="spot-price" id="hdr-spot">–</span>
+                <span class="hdr-change" id="hdr-change"></span>
+                <span class="spot-time" id="hdr-spot-time"></span>
+            </div>
+            <nav class="tabs">
+                <button class="tab active" data-tab="market">Market</button>
+                <button class="tab" data-tab="macro">Macro</button>
+                <button class="tab" data-tab="news">News <span class="tab-count" id="tab-news-count">–</span></button>
+            </nav>
+        </div>
+    </header>
+
+    <main class="page">
+        <!-- MARKET -->
+        <section id="tab-market" class="tab-panel active">
+            <div class="toolbar">
+                <div class="seg">
+                    <button data-chart-mode="spot">Live chart</button>
+                    <button data-chart-mode="tradingview">Capital.com</button>
+                </div>
+                <div class="seg" id="tf-group">
+                    <button data-tf="1m">1m</button><button data-tf="5m">5m</button><button data-tf="15m">15m</button>
+                    <button data-tf="1H">1H</button><button data-tf="4H">4H</button><button data-tf="1D">1D</button>
+                </div>
+                <div class="toolbar-actions">
+                    <button class="tool-btn" id="open-layers" aria-haspopup="dialog">Layers <span class="count">–</span></button>
+                    <button class="tool-btn" id="open-settings" aria-haspopup="dialog">Settings</button>
+                </div>
+            </div>
+
+            <div class="market-grid">
+                <div class="panel chart-panel">
+                    <div id="spot-chart-wrap" class="chart-wrap">
+                        <div id="spot-chart"></div>
+                        <canvas id="depth-overlay"></canvas>
+                        <div id="chart-status" class="chart-status"></div>
+                    </div>
+                    <div id="tv-widget" class="chart-wrap" hidden></div>
+                    <div class="caption" id="chart-caption"></div>
+                    <div class="caption vp-summary" id="vp-summary"></div>
+                    <div class="panes" id="panes"></div>
+                </div>
+
+                <div class="side-col">
+                    <div class="panel zones-panel">
+                        <div class="panel-head">
+                            <span class="panel-title">Order zones <span class="panel-src">OANDA + COMEX</span></span>
+                        </div>
+                        <div class="zones-meta"><span id="zones-sub"></span><span id="zones-asof"></span></div>
+                        <div id="zones-list"><div class="empty">Loading…</div></div>
+                        <p class="note"><b>OANDA</b>: share of OANDA clients' open orders in the zone, and how many are buy vs sell orders (one broker, refreshed every 20 min).
+                            <b>COMEX</b>: share of gold futures volume traded in the zone. The two are shown side by side, not added up.
+                            Listed: the 3 most important zones above and below the price.</p>
+                    </div>
+
+                    <div class="panel">
+                        <div class="panel-head"><span class="panel-title">Broker quotes</span></div>
+                        <table class="data-table">
+                            <thead><tr><th>Source</th><th class="num">Price</th><th class="num">vs spot</th></tr></thead>
+                            <tbody id="ref-quotes"><tr><td colspan="3" class="muted">Loading…</td></tr></tbody>
+                        </table>
+                        <p class="note">Via TradingView, every 5 s. Capital.com's price is in the Capital.com chart.</p>
+                    </div>
+                </div>
+            </div>
+
+            <div class="panel flow-panel">
+                <div class="panel-head">
+                    <span class="panel-title">Aggressor flow <span class="panel-src">OKX gold perp</span></span>
+                    <span class="muted small" id="flow-asof"></span>
+                </div>
+                <div class="cot-grid">
+                    <div class="table-scroll" id="flow-table"><div class="empty">Loading…</div></div>
+                    <div>
+                        <div class="cot-chart-title">Delta per 4 h (bars, right scale) · cumulative delta (line, left scale), oz</div>
+                        <div id="flow-chart"></div>
+                    </div>
+                </div>
+                <p class="note">Every trade has a buyer and a seller. "Aggressive buys" is volume where the buyer crossed the spread
+                    (market order lifting the offer), "aggressive sells" where the seller did; delta is the difference.
+                    Hourly data from OKX, kept from the first workflow run onwards (OKX itself serves 60 days).</p>
+            </div>
+        </section>
+
+        <!-- MACRO -->
+        <section id="tab-macro" class="tab-panel">
+            <div class="macro-grid">
+                <div class="panel">
+                    <div class="panel-head">
+                        <span class="panel-title">Cross-asset dashboard</span>
+                        <span class="muted small" id="macro-status"></span>
+                    </div>
+                    <div class="table-scroll" id="macro-table"><div class="empty">Loading…</div></div>
+                    <p class="note">Changes for yields and rates in basis points (1 bp = 0.01 percentage points), for prices in percent.
+                        Fed funds rate and CPI are the latest published values.</p>
+                </div>
+
+                <div class="panel ship-panel">
+                    <div class="panel-head">
+                        <span class="panel-title">Shipping chokepoints</span>
+                        <span class="muted small" id="ship-asof"></span>
+                    </div>
+                    <div class="ship-grid">
+                        <div class="table-scroll" id="ship-table"><div class="empty">Loading…</div></div>
+                        <div>
+                            <div class="cot-chart-title">Tanker transits per day, 7-day average</div>
+                            <div id="ship-chart"></div>
+                        </div>
+                    </div>
+                    <p class="note">Daily vessel transits from <a href="https://portwatch.imf.org/" target="_blank" rel="noopener noreferrer">IMF PortWatch</a>
+                        (satellite AIS), published with a delay of a few days. Ships that switch off their AIS transponder are not counted,
+                        so counts in conflict zones can understate real traffic.</p>
+                </div>
+            </div>
+
+            <div class="panel cot-panel">
+                <div class="panel-head">
+                    <span class="panel-title">Commitments of Traders <span class="panel-src">CFTC, COMEX gold futures</span></span>
+                    <span class="muted small" id="cot-asof"></span>
+                </div>
+                <div class="cot-grid">
+                    <div class="table-scroll" id="cot-table"><div class="empty">Loading…</div></div>
+                    <div>
+                        <div class="cot-chart-title">Managed money net position, 52 weeks (contracts)</div>
+                        <div id="cot-chart"></div>
+                    </div>
+                </div>
+                <p class="note">Weekly positions of large traders as reported to the CFTC (Disaggregated report, futures only).
+                    Source: <a href="https://www.cftc.gov/MarketReports/CommitmentsofTraders/index.htm" target="_blank" rel="noopener noreferrer">cftc.gov</a>.</p>
+            </div>
+        </section>
+
+        <!-- NEWS -->
+        <section id="tab-news" class="tab-panel">
+            <div class="toolbar news-toolbar">
+                <input type="search" id="news-search" placeholder="Search headlines, summaries, sources…">
+                <button class="tool-btn filter-toggle" id="news-filter-toggle" aria-expanded="false">Filters</button>
+                <select id="news-topic">
+                    <option value="all">All topics</option>
+                    <option>Gold &amp; Precious Metals</option>
+                    <option>Fed &amp; US Rates</option>
+                    <option>Economic Data</option>
+                    <option>Central Banks</option>
+                    <option>Oil &amp; Energy</option>
+                    <option>Middle East</option>
+                    <option>Trade &amp; Sanctions</option>
+                    <option>Other Geopolitics</option>
+                    <option>Analysis &amp; commentary</option>
+                    <option>AI &amp; Tech</option>
+                    <option>Stock Markets</option>
+                    <option>Currencies</option>
+                    <option>Other</option>
+                </select>
+                <select id="news-hours">
+                    <option value="3">Last 3 h</option><option value="6">Last 6 h</option>
+                    <option value="12">Last 12 h</option><option value="24">Last 24 h</option><option value="48">Last 48 h</option>
+                </select>
+                <select id="news-view">
+                    <option value="all">News + analysis</option>
+                    <option value="news">News only</option>
+                    <option value="pinned">Pinned only</option>
+                    <option value="multi">2+ sources only</option>
+                </select>
+                <select id="news-sort">
+                    <option value="updated">Newest update first</option>
+                    <option value="first">Newest first report</option>
+                    <option value="sources">Most sources</option>
+                    <option value="oldest">Oldest first</option>
+                </select>
+            </div>
+            <div class="news-bar">
+                <div>
+                    <span id="news-count">–</span>
+                    <button class="chip" id="pin-filter" title="Show pinned only">★ <span id="pin-count">0</span> pinned</button>
+                    <label class="check small" title="Stories the AI marked as unrelated to gold, rates, energy or geopolitics">
+                        <input type="checkbox" id="news-show-filtered"> Show <span id="filtered-count">0</span> off-topic</label>
+                </div>
+                <div>
+                    <button class="link-btn" id="expand-all">Expand all</button>
+                    <button class="link-btn" id="collapse-all">Collapse all</button>
+                </div>
+            </div>
+            <div id="news-list"><div class="empty">Loading news…</div></div>
+            <details class="feed-health">
+                <summary id="feed-health-summary">Feed status</summary>
+                <ul id="feed-health-list"></ul>
+            </details>
+        </section>
+    </main>
+
+    <!-- Layers & Settings menus (side panel on desktop, sheet from the bottom on phones) -->
+    <div class="sheet-backdrop" id="sheet-backdrop" hidden></div>
+
+    <div class="sheet" id="layers-sheet" role="dialog" aria-label="Chart layers" hidden>
+        <div class="sheet-head"><span>What to show</span><button class="sheet-done" data-close>Done</button></div>
+        <div class="sheet-presets">
+            <span class="sheet-label">Quick choice</span>
+            <div class="seg">
+                <button data-preset="clean">Price only</button>
+                <button data-preset="levels">Key levels</button>
+                <button data-preset="all">Everything</button>
+            </div>
+        </div>
+        <div class="sheet-section">On the gold chart</div>
+        <label class="opt-row"><input type="checkbox" data-layer="zones">
+            <span><b>Order zones (OANDA + COMEX)</b><small>Bands and lines at the 3 most important $10 zones above and below the price: where OANDA clients have orders and where COMEX futures traded most.</small></span></label>
+        <label class="opt-row"><input type="checkbox" data-layer="vp">
+            <span><b>Volume profile</b><small>Bars on the left edge: how much gold traded at each price in the past week, month or 3 months.</small></span></label>
+        <label class="opt-row"><input type="checkbox" data-layer="vpLines">
+            <span><b>Volume zones</b><small>Lines at the price with the most trading (VOL POC) and other busy price zones.</small></span></label>
+        <div class="sheet-section">Charts below the gold chart</div>
+        <label class="opt-row"><input type="checkbox" data-pane="flow">
+            <span><b>Buy vs sell pressure</b><small>Whether market buy orders or market sell orders dominated, every 4 hours (OKX gold perp).</small></span></label>
+        <label class="opt-row"><input type="checkbox" data-pane="cot">
+            <span><b>Hedge fund positioning</b><small>How many COMEX gold contracts hedge funds hold long minus short, weekly (CFTC).</small></span></label>
+        <label class="opt-row"><input type="checkbox" data-pane="real">
+            <span><b>US 10-year real yield</b><small>Interest on inflation-protected US bonds, daily (US Treasury).</small></span></label>
+        <label class="opt-row"><input type="checkbox" data-pane="hormuz">
+            <span><b>Strait of Hormuz tankers</b><small>Tankers passing per day, 7-day average (IMF PortWatch, a few days delayed).</small></span></label>
+    </div>
+
+    <div class="sheet" id="settings-sheet" role="dialog" aria-label="Chart settings" hidden>
+        <div class="sheet-head"><span>Settings</span><button class="sheet-done" data-close>Done</button></div>
+        <div class="sheet-section">Order zones</div>
+        <label class="opt-row select"><span><b>Zone size</b><small>Price width of one zone.</small></span>
+            <select id="opt-zone-width">
+                <option value="5">$5</option><option value="10">$10</option><option value="20">$20</option>
+            </select></label>
+        <label class="opt-row select"><span><b>Price range</b><small>How far from the price zones are looked for.</small></span>
+            <select id="opt-zone-range">
+                <option value="50">±$50</option><option value="100">±$100</option><option value="200">±$200</option>
+            </select></label>
+        <label class="opt-row select"><span><b>COMEX period</b><small>How many days of COMEX trading volume are counted.</small></span>
+            <select id="opt-zone-days">
+                <option value="2">2 days</option><option value="5">5 days</option><option value="10">10 days</option>
+            </select></label>
+        <div class="sheet-section">Volume profile</div>
+        <label class="opt-row select"><span><b>Period</b><small>How far back trading volume is counted.</small></span>
+            <select id="opt-vp">
+                <option value="1W">1 week</option><option value="1M">1 month</option><option value="3M">3 months</option>
+            </select></label>
+        <label class="opt-row select"><span><b>Source</b><small>COMEX futures (main market, hourly) or OKX (live).</small></span>
+            <select id="opt-vp-src" title="Volume source">
+                <option value="comex">COMEX</option><option value="okx">OKX</option>
+            </select></label>
+    </div>
+
+    <footer class="footer">
+        Times in UTC. Summaries are written by an AI from the linked articles and contain no market commentary; check the sources for anything important.
+    </footer>
+
+    <script src="js/util.js"></script>
+    <script src="js/market.js"></script>
+    <script src="js/zones.js"></script>
+    <script src="js/volprofile.js"></script>
+    <script src="js/flow.js"></script>
+    <script src="js/layers.js"></script>
+    <script src="js/panes.js"></script>
+    <script src="js/news.js"></script>
+    <script src="js/cot.js"></script>
+    <script src="js/macro.js"></script>
+    <script src="js/shipping.js"></script>
+    <script>
+        (function () {
+            const show = (tab) => {
+                document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+                document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('active', p.id === `tab-${tab}`));
+                store.set('gt_tab', tab);
+                refitCharts();
+            };
+            document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => show(b.dataset.tab)));
+            show(store.get('gt_tab', 'market'));
+            startMarket();
+            startZones();
+            startVolumeProfile();
+            startFlow();
+            startLayers();
+            startNews();
+            startCot();
+            startMacro();
+            startShipping();
+        })();
+    </script>
+</body>
+</html>
