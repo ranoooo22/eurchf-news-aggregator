@@ -1,11 +1,11 @@
 'use strict';
 
 /*
- * Layers and Settings menus for the gold chart.
+ * Layers and Settings menus for the EUR/CHF chart.
  *  - Layers: what is drawn on the chart (order zones, volume profile, volume zones)
- *    and which small charts appear below it (buy/sell pressure, hedge fund positioning,
- *    real yield, Hormuz tankers). Presets switch several at once.
- *  - Settings: the detail controls (zone size and range, COMEX period, volume profile).
+ *    and which small charts appear below it (OANDA retail positioning, CFTC COT EUR vs CHF,
+ *    EU-CH 2Y yield spread, SNB sight deposits). Presets switch several at once.
+ *  - Settings: the detail controls (zone size and range, volume period, volume profile).
  * On phones both open as a sheet from the bottom of the screen; on desktop as a side panel.
  * Choices are saved in this browser (settings in market.js).
  */
@@ -45,7 +45,8 @@ function applyLayers() {
     syncLayerControls();
     if (typeof updateZoneLines === 'function') updateZoneLines();
     if (typeof updatePocLine === 'function') updatePocLine();
-    if (typeof renderVpSummary === 'function') renderVpSummary();
+    if (typeof loadVolumeProfile === 'function' && (settings.layers.vp || settings.layers.vpLines) && !vpState.profile) loadVolumeProfile();
+    else if (typeof renderVpSummary === 'function') renderVpSummary();
     if (state.series) state.series.applyOptions({}); // re-run autoscale for the lines now shown
     updateLegend();
     if (typeof refreshPanes === 'function') refreshPanes();
@@ -55,9 +56,9 @@ function applyLayers() {
 function updateLegend() {
     if (settings.chartMode !== 'spot') return;
     const L = settings.layers;
-    const items = [`<span class="lg"><i class="lg-candle"></i>Spot gold (OKX index)</span>`];
-    if (L.zones) items.push('<span class="lg"><i class="lg-zone-buy"></i><i class="lg-zone-sell"></i>Order zones: green = more OANDA buy orders, red = more sell orders, solid line = OANDA + COMEX</span>');
-    if (L.vp) items.push(`<span class="lg"><i class="lg-vp"></i>Volume profile, left edge (${settings.vpSource === 'okx' ? 'OKX' : 'COMEX'}, ${({ '1W': '1 week', '1M': '1 month', '3M': '3 months' })[settings.vp] || ''})</span>`);
+    const items = ['<span class="lg"><i class="lg-candle"></i>EUR/CHF (OANDA mid candles, current bar from the live quote)</span>'];
+    if (L.zones) items.push('<span class="lg"><i class="lg-zone-buy"></i><i class="lg-zone-sell"></i>Order zones: green = more OANDA buy orders, red = more sell orders, solid line = OANDA + VOL</span>');
+    if (L.vp) items.push(`<span class="lg"><i class="lg-vp"></i>Volume profile, left edge (OANDA tick volume, ${({ '1W': '1 week', '1M': '1 month', '3M': '3 months' })[settings.vp] || ''})</span>`);
     if (L.vpLines) items.push('<span class="lg"><i class="lg-poc"></i>Volume zones (VOL lines)</span>');
     $('chart-caption').innerHTML = items.join('');
 }
@@ -82,7 +83,7 @@ function startLayers() {
         applyLayers();
     }));
     // settings that change what the legend says
-    ['opt-vp', 'opt-vp-src'].forEach((id) => $(id).addEventListener('change', () => setTimeout(updateLegend, 0)));
+    $('opt-vp').addEventListener('change', () => setTimeout(updateLegend, 0));
     syncLayerControls();
     updateLegend();
 }

@@ -3,36 +3,47 @@
 /*
  * Macro tab: cross-asset dashboard.
  *  - Live quotes and 1D/1W/1M/3M/1Y changes: TradingView's public scanner (browser).
- *  - US 10Y real yield and breakeven: US Treasury, saved daily by the workflow (macro.json).
+ *    Spreads (DE-CH, OAT-Bund, BTP-Bund) are computed here from the two yields.
+ *  - Policy rates and inflation: ECB and SNB data portals, saved by the workflow (macro.json).
  */
 
 const MACRO_POLL_MS = 30000;
 const PERF_COLUMNS = ['change', 'Perf.W', 'Perf.1M', 'Perf.3M', 'Perf.Y'];
 const PERIODS = ['1D', '1W', '1M', '3M', '1Y'];
 
-// kind: 'price' -> % changes; 'yield' -> changes in basis points; 'level' -> no history available
+// kind: 'price' -> % changes; 'yield' -> changes in basis points; 'level' -> no history shown
+// needs: extra tickers a derived row uses
 const MACRO_ROWS = [
-    { group: 'Metals', sym: 'OANDA:XAUUSD', label: 'Gold', kind: 'price', digits: 2 },
-    { group: 'Metals', sym: 'TVC:SILVER', label: 'Silver', kind: 'price', digits: 2 },
-    { group: 'Metals', id: 'gsr', label: 'Gold/silver ratio', kind: 'price', digits: 1,
-        derive: (v) => v['OANDA:XAUUSD'] / v['TVC:SILVER'] },
-    { group: 'Energy', sym: 'FX:UKOIL', label: 'Brent crude', kind: 'price', digits: 2 },
-    { group: 'Energy', sym: 'FX:USOIL', label: 'WTI crude', kind: 'price', digits: 2 },
-    { group: 'Dollar & rates', sym: 'TVC:DXY', label: 'US dollar index (DXY)', kind: 'price', digits: 2 },
-    { group: 'Dollar & rates', sym: 'ECONOMICS:USINTR', label: 'Fed funds rate', kind: 'level', digits: 2, unit: '%' },
-    { group: 'Dollar & rates', sym: 'TVC:US02Y', label: 'US 2Y yield', kind: 'yield', digits: 3, unit: '%' },
-    { group: 'Dollar & rates', sym: 'TVC:US10Y', label: 'US 10Y yield', kind: 'yield', digits: 3, unit: '%' },
-    { group: 'Dollar & rates', id: 'spread', label: '10Y − 2Y spread', kind: 'yield', digits: 3, unit: '%',
-        derive: (v) => v['TVC:US10Y'] - v['TVC:US02Y'] },
-    { group: 'Dollar & rates', daily: 'REAL10', label: 'US 10Y real yield (TIPS)', kind: 'yield', digits: 2, unit: '%' },
-    { group: 'Inflation', daily: 'BE10', label: 'US 10Y breakeven inflation', kind: 'yield', digits: 2, unit: '%' },
-    { group: 'Inflation', sym: 'ECONOMICS:USIRYY', label: 'US CPI inflation (YoY)', kind: 'level', digits: 1, unit: '%' },
-    { group: 'Inflation', sym: 'ECONOMICS:USCIR', label: 'US core CPI inflation (YoY)', kind: 'level', digits: 1, unit: '%' },
-    { group: 'Equities', sym: 'SP:SPX', label: 'S&P 500', kind: 'price', digits: 2 },
-    { group: 'Equities', sym: 'NASDAQ:NDX', label: 'Nasdaq 100', kind: 'price', digits: 2 },
+    { group: 'FX', sym: 'OANDA:EURCHF', label: 'EUR/CHF', kind: 'price', digits: 4 },
+    { group: 'FX', sym: 'OANDA:EURUSD', label: 'EUR/USD', kind: 'price', digits: 4 },
+    { group: 'FX', sym: 'OANDA:USDCHF', label: 'USD/CHF', kind: 'price', digits: 4 },
+    { group: 'FX', sym: 'OANDA:EURGBP', label: 'EUR/GBP', kind: 'price', digits: 4 },
+    { group: 'FX', sym: 'TVC:DXY', label: 'US dollar index (DXY)', kind: 'price', digits: 2 },
+    { group: 'Core rates & spreads', sym: 'TVC:DE02Y', label: 'Germany 2Y yield', kind: 'yield', digits: 3, unit: '%' },
+    { group: 'Core rates & spreads', sym: 'TVC:CH02Y', label: 'Switzerland 2Y yield', kind: 'yield', digits: 3, unit: '%' },
+    { group: 'Core rates & spreads', id: 'dech2', label: 'DE 2Y − CH 2Y spread', kind: 'yield', digits: 3, unit: '%',
+        derive: (v) => v['TVC:DE02Y'] - v['TVC:CH02Y'] },
+    { group: 'Core rates & spreads', sym: 'TVC:DE10Y', label: 'Germany 10Y yield', kind: 'yield', digits: 3, unit: '%' },
+    { group: 'Core rates & spreads', sym: 'TVC:CH10Y', label: 'Switzerland 10Y yield', kind: 'yield', digits: 3, unit: '%' },
+    { group: 'Core rates & spreads', id: 'dech10', label: 'DE 10Y − CH 10Y spread', kind: 'yield', digits: 3, unit: '%',
+        derive: (v) => v['TVC:DE10Y'] - v['TVC:CH10Y'] },
+    { group: 'Eurozone stress spreads', id: 'oat', label: 'France 10Y − Germany 10Y (OAT spread)', kind: 'yield', digits: 3, unit: '%',
+        needs: ['TVC:FR10Y'], derive: (v) => v['TVC:FR10Y'] - v['TVC:DE10Y'] },
+    { group: 'Eurozone stress spreads', id: 'btp', label: 'Italy 10Y − Germany 10Y (BTP spread)', kind: 'yield', digits: 3, unit: '%',
+        needs: ['TVC:IT10Y'], derive: (v) => v['TVC:IT10Y'] - v['TVC:DE10Y'] },
+    { group: 'Equities & risk', sym: 'SIX:SMI', label: 'SMI', kind: 'price', digits: 2 },
+    { group: 'Equities & risk', sym: 'XETR:DAX', label: 'DAX', kind: 'price', digits: 2 },
+    { group: 'Equities & risk', sym: 'TVC:SX5E', label: 'Euro Stoxx 50', kind: 'price', digits: 2 },
+    { group: 'Equities & risk', sym: 'TVC:VIX', label: 'VIX', kind: 'price', digits: 2 },
+    { group: 'Equities & risk', sym: 'FX:UKOIL', label: 'Brent crude', kind: 'price', digits: 2 },
+    { group: 'Policy rates & inflation', daily: 'snb_rate', label: 'SNB policy rate', kind: 'yield', digits: 2, unit: '%' },
+    { group: 'Policy rates & inflation', daily: 'saron', label: 'SARON', kind: 'yield', digits: 2, unit: '%' },
+    { group: 'Policy rates & inflation', daily: 'ecb_dfr', label: 'ECB deposit facility rate', kind: 'yield', digits: 2, unit: '%' },
+    { group: 'Policy rates & inflation', daily: 'ch_cpi', label: 'Swiss CPI inflation (YoY)', kind: 'level', digits: 1, unit: '%' },
+    { group: 'Policy rates & inflation', daily: 'eu_hicp', label: 'Euro area HICP inflation (YoY)', kind: 'level', digits: 1, unit: '%' },
 ];
 
-const macroState = { daily: null };
+const macroState = { daily: null, rows: [], latest: {} };
 
 // Value `n` periods ago from a current value and a % performance figure.
 const pastFromPerf = (last, perf) => (perf === null || perf === undefined ? null : last / (1 + perf / 100));
@@ -43,10 +54,17 @@ function dailyValueAt(points, isoDate) {
     return null;
 }
 
+function fmtMonth(ym) {
+    const d = new Date(`${ym}-01T00:00:00Z`);
+    return d.toLocaleDateString('en-GB', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+}
+
 async function loadDailyMacro() {
     try {
-        const data = await getJSON(`macro.json?t=${Date.now()}`);
+        const data = await getJSON(`macro.json?t=${Date.now()}`, {}, 15000);
         macroState.daily = data.series || null;
+        macroState.rows = data.rows || [];
+        macroState.latest = data.latest || {};
         if (typeof refreshPanes === 'function') refreshPanes();
     } catch (e) {
         macroState.daily = null;
@@ -54,7 +72,7 @@ async function loadDailyMacro() {
 }
 
 async function pollMacro() {
-    const tickers = MACRO_ROWS.filter((r) => r.sym).map((r) => r.sym);
+    const tickers = [...new Set(MACRO_ROWS.flatMap((r) => [r.sym, ...(r.needs || [])]).filter(Boolean))];
     let quotes = new Map();
     try {
         const j = await getJSON('https://scanner.tradingview.com/global/scan', {
@@ -96,12 +114,17 @@ function renderMacro(quotes) {
             const s = macroState.daily && macroState.daily[r.daily];
             if (s && s.points.length) {
                 const lastDate = s.points[s.points.length - 1][0];
-                // changes measured back from the latest published day
-                const base = Date.parse(lastDate);
-                vals = periodDays.map((d) => dailyValueAt(s.points, new Date(base - d * 86400000).toISOString().slice(0, 10)));
-                note = `daily · ${lastDate}`;
+                if (lastDate.length === 7) { // monthly series: latest published month only
+                    vals = [s.points[s.points.length - 1][1]];
+                    note = fmtMonth(lastDate);
+                } else {
+                    // changes measured back from the latest published day
+                    const base = Date.parse(lastDate);
+                    vals = periodDays.map((d) => dailyValueAt(s.points, new Date(base - d * 86400000).toISOString().slice(0, 10)));
+                    note = `daily · ${lastDate}`;
+                }
             } else {
-                note = 'loading daily data';
+                note = 'loading';
             }
         }
         if (r.group !== group) {
@@ -121,7 +144,7 @@ function renderMacro(quotes) {
         }).join('');
         rows.push(`<tr>
             <td>${r.label}${note ? ` <span class="muted small">${note}</span>` : ''}</td>
-            <td class="num"><b>${last === null ? '–' : fmt(last, r.digits) + (r.unit || '')}</b></td>
+            <td class="num"><b>${last === null || last === undefined ? '–' : fmt(last, r.digits) + (r.unit || '')}</b></td>
             ${cells}
         </tr>`);
     }

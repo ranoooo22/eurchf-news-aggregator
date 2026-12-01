@@ -6,10 +6,10 @@ const $ = (id) => document.getElementById(id);
 const THEME = {
     text: '#786f61', grid: '#f0eadf', border: '#e6ddcc',
     font: '-apple-system, BlinkMacSystemFont, Inter, "Segoe UI", Roboto, Helvetica, Arial, sans-serif',
-    up: '#3d8a5e', down: '#c0533f', accent: '#a8822f', info: '#5a7a99', violet: '#7a68a6',
+    up: '#3d8a5e', down: '#c0533f', accent: '#4f7596', info: '#5f8f88', violet: '#7a68a6',
 };
 // the same colours as "r, g, b" for rgba()
-const RGB = { up: '61, 138, 94', down: '192, 83, 63', accent: '168, 130, 47', info: '90, 122, 153' };
+const RGB = { up: '61, 138, 94', down: '192, 83, 63', accent: '79, 117, 150', info: '95, 143, 136' };
 const rgba = (name, alpha) => `rgba(${RGB[name]}, ${alpha})`;
 const chartLayout = (extra = {}) => ({ background: { type: 'solid', color: 'transparent' }, textColor: THEME.text, fontFamily: THEME.font, ...extra });
 const chartGrid = (vert = true) => ({ vertLines: vert ? { color: THEME.grid } : { visible: false }, horzLines: { color: THEME.grid } });
@@ -38,6 +38,18 @@ function fmtSigned(n, digits = 2) {
     if (n === null || n === undefined || !isFinite(n)) return '–';
     return (n >= 0 ? '+' : '') + fmt(n, digits);
 }
+
+// EUR/CHF prices: 4 decimals (broker quotes 5); differences in pips (1 pip = 0.0001)
+const PIP = 0.0001;
+const PRICE_FORMAT = { type: 'price', precision: 4, minMove: 0.0001 };
+const fmtPx = (p, digits = 4) => fmt(p, digits);
+const toPips = (diff) => diff / PIP;
+function fmtPips(diff, digits = 1) {
+    if (diff === null || diff === undefined || !isFinite(diff)) return '–';
+    return `${fmtSigned(toPips(diff), digits)} pips`;
+}
+// integer bucket index of a price, robust to floating point (0.9200 / 0.0005 = 1839.9999…)
+const bucketOf = (price, step) => Math.floor(price / step + 1e-6);
 
 function utcTime(tsSec, withDate = false) {
     const d = new Date(tsSec * 1000);

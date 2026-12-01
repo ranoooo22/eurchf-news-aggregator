@@ -1,29 +1,30 @@
 'use strict';
 
 /*
- * Order zones: the 3 most important $10 price zones above and below spot, from two sources:
- *  - OANDA: share of OANDA clients' open orders in the zone, and how many of them are buy vs
- *    sell orders (oanda_book.json, snapshot saved by the workflow; OANDA refreshes every 20 min).
- *  - COMEX: share of the gold futures volume of the last few days traded in the zone
- *    (comex_volume.json, hourly, already aligned to spot).
+ * Order zones: the 3 most important price zones above and below spot, from two sources:
+ *  - OANDA: share of OANDA clients' open EUR/CHF orders in the zone, and how many of them are
+ *    buy vs sell orders (oanda_book.json, snapshot saved by the workflow; OANDA refreshes every 20 min).
+ *  - VOL: share of OANDA's EUR/CHF tick volume of the last few days in the zone
+ *    (oanda_volume.json, hourly candles). Tick volume counts price updates, not traded amounts:
+ *    spot FX has no central exchange that would publish the whole market's volume.
  * The two are different measures, so they are shown side by side, never added up. A zone's
- * importance is the average of its two shares; "OANDA + COMEX" marks zones where both are
+ * importance is the average of its two shares; "OANDA + VOL" marks zones where both are
  * clearly above average.
  */
 
 const ZONES_PER_SIDE = 3;
-const ZONE_STRONG = 1.25;       // "clearly above average" for the OANDA + COMEX mark
+const ZONE_STRONG = 1.25;       // "clearly above average" for the OANDA + VOL mark
 const ZONE_REFRESH_MS = 5 * 60 * 1000;
 
-const zonesState = { oanda: null, comex: null, zones: [], lines: [], maxScore: 0 };
+const zonesState = { oanda: null, vol: null, zones: [], lines: [], maxScore: 0 };
 
 async function loadZoneData() {
-    const [oanda, comex] = await Promise.all([
+    const [oanda, vol] = await Promise.all([
         getJSON(`oanda_book.json?t=${Date.now()}`, {}, 15000).catch(() => null),
-        getJSON(`comex_volume.json?t=${Date.now()}`, {}, 15000).catch(() => null),
+        getJSON(`oanda_volume.json?t=${Date.now()}`, {}, 15000).catch(() => null),
     ]);
-    zonesState.oanda = oanda;
-    zonesState.comex = comex && comex.rows && comex.rows.length ? comex : null;
+    zonesState.oanda = oanda && oanda.buckets ? oanda : null;
+    zonesState.vol = vol && vol.h1 && vol.h1.length ? vol : null;
     computeZones();
 }
 
@@ -33,29 +34,29 @@ function computeZones() {
     const W = settings.zoneWidth;
     const lo = spot - settings.zoneRange, hi = spot + settings.zoneRange;
     const zones = new Map();
-    const zoneAt = (price) => {
-        const key = Math.floor(price / W) * W;
-        if (!zones.has(key)) zones.set(key, { lo: key, hi: key + W, buy: 0, sell: 0, vol: 0 });
-        return zones.get(key);
+    const zoneAt = (idx) => {
+        if (!zones.has(idx)) zones.set(idx, { idx, lo: idx * W, hi: (idx + 1) * W, buy: 0, sell: 0, vol: 0 });
+        return zones.get(idx);
     };
 
     // OANDA: percentage of all open orders per price bucket
     if (zonesState.oanda) {
         for (const b of zonesState.oanda.buckets) {
             if (b.price < lo || b.price >= hi) continue;
-            const z = zoneAt(b.price);
+            const z = zoneAt(bucketOf(b.price, W));
             z.buy += b.long_pct;
             z.sell += b.short_pct;
         }
     }
-    // COMEX: hourly volume spread over each candle's range, last N days
-    if (zonesState.comex) {
+    // VOL: hourly tick volume spread over each candle's range, last N days
+    if (zonesState.vol) {
         const since = Date.now() - settings.zoneDays * 86400000;
-        for (const [ts, low, high, vol] of zonesState.comex.rows) {
-            if (ts < since || high < lo || low >= hi) continue;
-            if (high - low < 0.01) { zoneAt(low).vol += vol; continue; }
-            for (let k = Math.floor(Math.max(low, lo) / W) * W; k < Math.min(high, hi); k += W) {
-                const overlap = Math.min(high, k + W) - Math.max(low, k);
+        for (const [ts, , high, low, , vol] of zonesState.vol.h1) {
+            if (ts < since || high < lo || low >= hi || !vol) continue;
+            if (high - low < PIP / 10) { zoneAt(bucketOf(low, W)).vol += vol; continue; }
+            const first = bucketOf(Math.max(low, lo), W), last = bucketOf(Math.min(high, hi), W);
+            for (let k = first; k <= last; k++) {
+                const overlap = Math.min(high, (k + 1) * W) - Math.max(low, k * W);
                 if (overlap > 0) zoneAt(k).vol += vol * (overlap / (high - low));
             }
         }
@@ -63,11 +64,11 @@ function computeZones() {
 
     const list = [...zones.values()].filter((z) => z.lo >= lo - W && z.hi <= hi + W);
     const oTotal = list.reduce((a, z) => a + z.buy + z.sell, 0);
-    const cTotal = list.reduce((a, z) => a + z.vol, 0);
+    const vTotal = list.reduce((a, z) => a + z.vol, 0);
     list.forEach((z) => {
         z.oandaShare = oTotal ? ((z.buy + z.sell) / oTotal) * 100 : null;
-        z.comexShare = cTotal ? (z.vol / cTotal) * 100 : null;
-        const parts = [z.oandaShare, z.comexShare].filter((x) => x !== null);
+        z.volShare = vTotal ? (z.vol / vTotal) * 100 : null;
+        const parts = [z.oandaShare, z.volShare].filter((x) => x !== null);
         z.score = parts.length ? parts.reduce((a, x) => a + x, 0) / parts.length : 0;
         const orders = z.buy + z.sell;
         z.buyPct = orders > 0 ? (z.buy / orders) * 100 : null;
@@ -75,12 +76,12 @@ function computeZones() {
         z.mid = z.lo + W / 2;
     });
     const avgO = list.length && oTotal ? 100 / list.length : null;
-    const avgC = list.length && cTotal ? 100 / list.length : null;
+    const avgV = list.length && vTotal ? 100 / list.length : null;
     list.forEach((z) => {
-        z.overlap = avgO !== null && avgC !== null && z.oandaShare >= ZONE_STRONG * avgO && z.comexShare >= ZONE_STRONG * avgC;
+        z.overlap = avgO !== null && avgV !== null && z.oandaShare >= ZONE_STRONG * avgO && z.volShare >= ZONE_STRONG * avgV;
     });
 
-    const pick = (side) => list.filter((z) => (side === 'above' ? z.mid > spot : z.mid <= spot))
+    const pick = (side) => list.filter((z) => z.score > 0 && (side === 'above' ? z.mid > spot : z.mid <= spot))
         .sort((a, b) => b.score - a.score).slice(0, ZONES_PER_SIDE);
     zonesState.zones = [...pick('above'), ...pick('below')].sort((a, b) => b.lo - a.lo);
     zonesState.maxScore = Math.max(0, ...zonesState.zones.map((z) => z.score));
@@ -91,16 +92,24 @@ function computeZones() {
 
 const DIR_LABEL = { buy: 'Buy orders', sell: 'Sell orders', mixed: 'Mixed', none: '' };
 const DIR_COLOR = { buy: RGB.up, sell: RGB.down, mixed: RGB.accent, none: RGB.info };
+const zoneDigits = () => (Math.round(settings.zoneWidth / PIP) % 10 ? 5 : 4);
 
 function renderZonesPanel(spot) {
     const el = $('zones-list');
+    const o = zonesState.oanda, v = zonesState.vol;
+    $('zones-asof').textContent = [
+        o ? `OANDA ${o.time.slice(11, 16)} UTC` : 'OANDA –',
+        v ? `VOL through ${new Date(v.h1[v.h1.length - 1][0] + 3600000).toISOString().slice(11, 16)} UTC` : 'VOL –',
+    ].join(' · ');
+    $('zones-sub').textContent = `${fmtPx(settings.zoneWidth)} zones (${fmt(toPips(settings.zoneWidth), 0)} pips) within ±${fmt(toPips(settings.zoneRange), 0)} pips · tick volume of the last ${settings.zoneDays} days`;
     if (!zonesState.zones.length) {
-        el.innerHTML = '<div class="empty">No zone data yet.</div>';
+        el.innerHTML = '<div class="empty">No zone data yet: the OANDA order book and volume files appear after the next workflow run with a valid OANDA key.</div>';
         return;
     }
     const rows = [];
     let spotShown = false;
-    const spotRow = `<div class="zone-spot">Spot ${fmt(spot)}</div>`;
+    const spotRow = `<div class="zone-spot">Spot ${fmtPx(spot)}</div>`;
+    const maxVol = Math.max(...zonesState.zones.map((x) => x.volShare || 0));
     for (const z of zonesState.zones) {
         if (!spotShown && z.mid <= spot) { rows.push(spotRow); spotShown = true; }
         const dist = z.mid - spot;
@@ -108,30 +117,23 @@ function renderZonesPanel(spot) {
             : `<span class="zone-bar"><span class="zb-buy" style="width:${(z.buyPct || 0).toFixed(0)}%"></span><span class="zb-sell" style="width:${(100 - (z.buyPct || 0)).toFixed(0)}%"></span></span>
                <span class="zone-val" title="${z.buyPct === null ? '' : `${fmt(z.buyPct, 0)}% buy orders, ${fmt(100 - z.buyPct, 0)}% sell orders`}">${z.buyPct === null ? '–' : `${fmt(z.buyPct, 0)}% buy`}</span>
                <span class="zone-share">${fmt(z.oandaShare, 1)}% of orders</span>`;
-        const comex = z.comexShare === null ? '<span class="muted">no COMEX data</span>'
-            : `<span class="zone-bar"><span class="zb-vol" style="width:${Math.min(100, (z.comexShare / Math.max(...zonesState.zones.map((x) => x.comexShare || 0))) * 100).toFixed(0)}%"></span></span>
+        const vol = z.volShare === null ? '<span class="muted">no volume data</span>'
+            : `<span class="zone-bar"><span class="zb-vol" style="width:${maxVol ? Math.min(100, (z.volShare / maxVol) * 100).toFixed(0) : 0}%"></span></span>
                <span class="zone-val"></span>
-               <span class="zone-share">${fmt(z.comexShare, 1)}% of volume</span>`;
+               <span class="zone-share">${fmt(z.volShare, 1)}% of ticks</span>`;
         rows.push(`<div class="zone zone-${z.dir}">
             <div class="zone-head">
-                <span class="zone-price">${fmt(z.lo, 0)} – ${fmt(z.hi, 0)}</span>
-                <span class="zone-dist ${dist >= 0 ? 'up' : 'down'}">${fmtSigned(dist, 0)} $</span>
+                <span class="zone-price">${fmtPx(z.lo, zoneDigits())} – ${fmtPx(z.hi, zoneDigits())}</span>
+                <span class="zone-dist ${dist >= 0 ? 'up' : 'down'}">${fmtPips(dist, 0)}</span>
                 ${z.dir !== 'none' ? `<span class="badge zone-tag ${z.dir}">${DIR_LABEL[z.dir]}</span>` : ''}
-                ${z.overlap ? '<span class="badge zone-both" title="Both OANDA orders and COMEX volume are clearly above average here">OANDA + COMEX</span>' : ''}
+                ${z.overlap ? '<span class="badge zone-both" title="Both OANDA orders and OANDA tick volume are clearly above average here">OANDA + VOL</span>' : ''}
             </div>
             <div class="zone-line"><span class="zone-src">OANDA</span>${oanda}</div>
-            <div class="zone-line"><span class="zone-src">COMEX</span>${comex}</div>
+            <div class="zone-line"><span class="zone-src">VOL</span>${vol}</div>
         </div>`);
     }
     if (!spotShown) rows.push(spotRow);
     el.innerHTML = rows.join('');
-
-    const o = zonesState.oanda, c = zonesState.comex;
-    $('zones-asof').textContent = [
-        o ? `OANDA ${o.time.slice(11, 16)} UTC` : 'OANDA –',
-        c ? `COMEX through ${new Date(c.rows[c.rows.length - 1][0] + 3600000).toISOString().slice(11, 16)} UTC` : 'COMEX –',
-    ].join(' · ');
-    $('zones-sub').textContent = `$${settings.zoneWidth} zones within ±$${settings.zoneRange} · COMEX volume of the last ${settings.zoneDays} days`;
 }
 
 function updateZoneLines() {
@@ -145,7 +147,7 @@ function updateZoneLines() {
         zonesState.lines.push(state.series.createPriceLine({
             price: z.mid, color: `rgb(${DIR_COLOR[z.dir]})`, lineWidth: z.overlap ? 2 : 1,
             lineStyle: z.overlap ? LightweightCharts.LineStyle.Solid : LightweightCharts.LineStyle.Dashed,
-            axisLabelVisible: true, title: narrow ? label : `${label}${z.overlap ? ' · OANDA + COMEX' : ''}`,
+            axisLabelVisible: true, title: narrow ? label : `${label}${z.overlap ? ' · OANDA + VOL' : ''}`,
         }));
     }
 }
@@ -173,6 +175,7 @@ function startZones() {
     const bind = (id, key) => {
         const el = $(id);
         el.value = String(settings[key]);
+        if (el.value !== String(settings[key])) { settings[key] = Number(el.options[1]?.value ?? el.options[0].value); el.value = String(settings[key]); }
         el.addEventListener('change', () => { settings[key] = Number(el.value); saveSettings(); computeZones(); });
     };
     bind('opt-zone-width', 'zoneWidth');

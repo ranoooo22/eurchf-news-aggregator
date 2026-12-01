@@ -1,90 +1,90 @@
 'use strict';
 
 /*
- * Small charts below the gold chart, chosen in the Layers menu. They reuse data the page already
- * loads for the detailed panels (no extra requests):
- *  - flow:   buy vs sell pressure, OKX gold perp (flow.js)
- *  - cot:    hedge funds' net position in COMEX gold futures (cot.js)
- *  - real:   US 10-year real yield (macro.js)
- *  - hormuz: tankers through the Strait of Hormuz (shipping.js)
+ * Small charts below the EUR/CHF chart, chosen in the Layers menu. They reuse data the page
+ * already loads for the detailed panels (no extra requests):
+ *  - positioning: OANDA retail clients' long share (flow.js)
+ *  - cot:         leveraged funds' net position in Euro FX and Swiss franc futures (cot.js)
+ *  - spread:      euro area AAA 2Y minus Swiss Confederation 2Y yield (macro.json, macro.js)
+ *  - snb:         week-on-week change of SNB sight deposits (snb.js)
  * Each has its own time range (they come at different frequencies); the header gives the latest
  * value in words.
  */
 
 const PANE_DEFS = {
-    flow: {
-        title: 'Buy vs sell pressure',
-        source: 'OKX gold perp, per 4 h',
-        ready: () => typeof flowState !== 'undefined' && flowState.data,
+    positioning: {
+        title: 'OANDA retail positioning',
+        source: 'OANDA position book, hourly',
+        ready: () => typeof flowState !== 'undefined' && flowState.data && flowState.data.rows.length,
         summary: () => {
-            const rows = flowState.data.rows;
-            const last = rows[rows.length - 1].ts;
-            const day = rows.filter((r) => r.ts > last - 86400000);
-            const buy = day.reduce((a, r) => a + r.buy, 0), sell = day.reduce((a, r) => a + r.sell, 0);
-            const d = buy - sell;
-            return `Last 24 h: <b class="${d >= 0 ? 'up' : 'down'}">${d >= 0 ? 'more buying' : 'more selling'}, ${fmtSigned(d, 0)} oz</b> (${fmt((sell / (buy + sell)) * 100, 0)}% aggressive sells)`;
-        },
-        draw: (chart) => {
-            const bars = chart.addHistogramSeries({ priceLineVisible: false, lastValueVisible: false });
-            bars.setData(flowState.data.bars);
-            const cum = chart.addLineSeries({ priceScaleId: 'left', color: THEME.accent, lineWidth: 2, priceLineVisible: false, lastValueVisible: false });
-            cum.setData(flowState.data.line);
-            chart.applyOptions({ leftPriceScale: { visible: false } });
-        },
-        legend: 'bars: buys minus sells per 4 h · orange line: running total',
-    },
-    cot: {
-        title: 'Hedge fund positioning',
-        source: 'CFTC, COMEX gold, weekly',
-        ready: () => typeof cotState !== 'undefined' && cotState.rows.length > 1,
-        summary: () => {
-            const rows = cotState.rows;
-            const cur = rows[rows.length - 1].mm.net, prev = rows[rows.length - 2].mm.net;
-            return `Net long <b>${fmt(cur, 0)} contracts</b> (${fmtSigned(cur - prev, 0)} vs prior week) · as of ${rows[rows.length - 1].date}`;
+            const { rows, share } = flowState.data;
+            const cur = rows[rows.length - 1];
+            const day = positionAt(rows, cur.ts - 86400000);
+            const d = day && day !== cur ? share(cur) - share(day) : null;
+            return `<b>${fmt(share(cur), 1)}% long</b> / ${fmt(100 - share(cur), 1)}% short${d === null ? '' : ` (${fmtSigned(d, 1)} pp in 24 h)`}`;
         },
         draw: (chart) => {
             const s = chart.addBaselineSeries({
-                baseValue: { type: 'price', price: 0 }, lineWidth: 2, priceLineVisible: false,
+                baseValue: { type: 'price', price: 50 }, lineWidth: 2, priceLineVisible: false,
                 topLineColor: THEME.up, topFillColor1: rgba('up', 0.18), topFillColor2: rgba('up', 0.02),
                 bottomLineColor: THEME.down, bottomFillColor1: rgba('down', 0.02), bottomFillColor2: rgba('down', 0.18),
             });
-            s.setData(cotState.rows.slice(-52).map((r) => ({ time: r.date, value: r.mm.net })));
+            s.setData(flowState.data.line);
         },
-        legend: 'managed money (hedge funds, CTAs): long minus short contracts, 52 weeks',
+        legend: 'share of OANDA clients\' EUR/CHF positions that are long, % (baseline 50 %)',
     },
-    real: {
-        title: 'US 10-year real yield',
-        source: 'US Treasury (TIPS), daily',
-        ready: () => typeof macroState !== 'undefined' && macroState.daily && macroState.daily.REAL10,
+    cot: {
+        title: 'CFTC COT: EUR vs. CHF',
+        source: 'CFTC TFF, CME futures, weekly',
+        ready: () => typeof cotState !== 'undefined' && cotState.eur.length > 1 && cotState.chf.length > 1,
         summary: () => {
-            const p = macroState.daily.REAL10.points;
-            const last = p[p.length - 1], weekAgo = p[Math.max(0, p.length - 6)];
-            return `<b>${fmt(last[1], 2)}%</b> on ${last[0]} (${fmtSigned((last[1] - weekAgo[1]) * 100, 0)} bp in a week)`;
+            const e = cotState.eur, c = cotState.chf;
+            const line = (rows, label) => {
+                const cur = rows[rows.length - 1].lev.net, prev = rows[rows.length - 2].lev.net;
+                return `${label} <b class="${cur >= 0 ? 'up' : 'down'}">${fmtSigned(cur, 0)}</b> (${fmtSigned(cur - prev, 0)} w/w)`;
+            };
+            return `${line(e, 'Euro FX')} · ${line(c, 'Swiss franc')} contracts · as of ${e[e.length - 1].date}`;
+        },
+        draw: (chart) => {
+            chart.applyOptions({ leftPriceScale: { visible: true, borderColor: THEME.border } });
+            chart.addLineSeries({ priceScaleId: 'right', color: THEME.accent, lineWidth: 2, priceLineVisible: false, lastValueVisible: false })
+                .setData(cotLevPoints('eur'));
+            chart.addLineSeries({ priceScaleId: 'left', color: THEME.down, lineWidth: 2, priceLineVisible: false, lastValueVisible: false })
+                .setData(cotLevPoints('chf'));
+        },
+        legend: 'leveraged funds, long minus short contracts, 52 weeks · <span class="lg-inline eur">Euro FX</span> right scale · <span class="lg-inline chf">Swiss franc</span> left scale',
+    },
+    spread: {
+        title: 'EU–CH 2Y yield spread',
+        source: 'ECB (euro area AAA) and SNB, daily',
+        ready: () => typeof macroState !== 'undefined' && macroState.rows.some((r) => r.spread_2y !== null),
+        summary: () => {
+            const pts = macroState.rows.filter((r) => r.spread_2y !== null);
+            const last = pts[pts.length - 1];
+            const weekAgo = pts.find((r) => r.date >= new Date(Date.parse(last.date) - 7 * 86400000).toISOString().slice(0, 10));
+            return `<b>${fmt(last.spread_2y, 2)} pp</b> on ${last.date} (EU ${fmt(last.eu_2y, 2)}%, CH ${fmt(last.ch_2y, 2)}%)${weekAgo && weekAgo !== last ? ` · ${fmtSigned((last.spread_2y - weekAgo.spread_2y) * 100, 0)} bp in a week` : ''}`;
         },
         draw: (chart) => {
             const s = chart.addLineSeries({ color: THEME.info, lineWidth: 2, priceLineVisible: false });
-            s.setData(macroState.daily.REAL10.points.map(([time, value]) => ({ time, value })));
+            s.setData(macroState.rows.filter((r) => r.spread_2y !== null).map((r) => ({ time: r.date, value: r.spread_2y })));
         },
-        legend: 'yield of inflation-protected 10-year US bonds',
+        legend: 'euro area AAA 2-year yield minus Swiss Confederation 2-year yield, percentage points',
     },
-    hormuz: {
-        title: 'Strait of Hormuz tankers',
-        source: 'IMF PortWatch, daily, a few days delayed',
-        ready: () => typeof shipState !== 'undefined' && shipState.byStrait && shipState.byStrait['Strait of Hormuz'],
+    snb: {
+        title: 'SNB sight deposits (weekly Δ)',
+        source: 'SNB data portal, weekly',
+        ready: () => typeof snbState !== 'undefined' && snbState.data && snbState.data.weeks.length > 1,
         summary: () => {
-            const t = rollingAvg(shipState.byStrait['Strait of Hormuz'].tanker, PW_AVG_DAYS);
-            const last = t[t.length - 1];
-            const yearAgo = t.find((p) => p.time >= new Date(Date.parse(last.time) - 364 * 86400000).toISOString().slice(0, 10));
-            return `<b>${fmt(last.value, 1)} tankers/day</b> (7-day avg, ${last.time})${yearAgo ? ` · a year ago ${fmt(yearAgo.value, 1)}` : ''}`;
+            const w = snbState.data.weeks[snbState.data.weeks.length - 1];
+            return `Week to ${w.date}: <b class="${signClass(w.wow_delta)}">${fmtBnSigned(w.wow_delta)} CHF bn</b> w/w · total ${fmtBn(w.total)} CHF bn · 4 weeks ${fmtBnSigned(w.delta_4w)}`;
         },
         draw: (chart) => {
-            const s = chart.addAreaSeries({ lineColor: THEME.accent, topColor: rgba('accent', 0.2), bottomColor: rgba('accent', 0.02), lineWidth: 2, priceLineVisible: false });
-            s.setData(rollingAvg(shipState.byStrait['Strait of Hormuz'].tanker, PW_AVG_DAYS));
+            chart.addHistogramSeries({ priceLineVisible: false, lastValueVisible: false }).setData(snbWowBars());
         },
-        legend: 'tankers passing per day, 7-day average (satellite AIS)',
+        legend: 'week-on-week change of total sight deposits at the SNB, CHF bn',
     },
 };
-const PANE_ORDER = ['flow', 'cot', 'real', 'hormuz'];
+const PANE_ORDER = ['positioning', 'cot', 'spread', 'snb'];
 const paneCharts = {};
 
 function paneChartOptions() {
@@ -94,7 +94,7 @@ function paneChartOptions() {
         grid: chartGrid(false),
         timeScale: { borderColor: THEME.border },
         rightPriceScale: { borderColor: THEME.border },
-        localization: { priceFormatter: (p) => (Math.abs(p) >= 1000 ? fmt(p, 0) : fmt(p, 2)) },
+        localization: { priceFormatter: (p) => (Math.abs(p) >= 100 ? fmt(p, 0) : fmt(p, 2)) },
         handleScroll: false, handleScale: false,
     };
 }

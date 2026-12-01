@@ -9,8 +9,8 @@
 
 const ANALYSIS_TOPIC = 'Analysis & commentary';
 
-const PIN_KEY = 'gt_pins_v2';
-const NEWS_SETTINGS_KEY = 'gt_news_settings';
+const PIN_KEY = 'eurchf_pins_v1';
+const NEWS_SETTINGS_KEY = 'eurchf_news_settings';
 const NEWS_REFRESH_MS = 3 * 60 * 1000;
 
 const newsState = {

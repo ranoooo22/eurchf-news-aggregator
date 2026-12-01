@@ -9,19 +9,19 @@
     --text: #2b2620;
     --text-2: #574f45;
     --muted: #786f61;
-    /* one accent: muted gold */
-    --accent: #8b6b22;
-    --accent-bright: #a8822f;
-    --accent-soft: #f4ead0;
-    --accent-line: #dcc68f;
+    /* one accent: muted slate blue (the gold terminal uses muted gold) */
+    --accent: #3b5b76;
+    --accent-bright: #4f7596;
+    --accent-soft: #e4ebf0;
+    --accent-line: #a9bccb;
     --up: #2f7550;
     --up-bar: #3d8a5e;
     --up-soft: rgba(61, 138, 94, 0.1);
     --down: #a9472f;
     --down-bar: #c0533f;
     --down-soft: rgba(192, 83, 63, 0.1);
-    --info: #5a7a99;
-    --info-soft: rgba(90, 122, 153, 0.12);
+    --info: #5f8f88;
+    --info-soft: rgba(95, 143, 136, 0.12);
     --state: #94466d;
     --violet: #6a5799;
     --radius: 10px;
@@ -50,7 +50,8 @@ a { color: var(--text); }
 .topbar { position: sticky; top: 0; z-index: 50; background: var(--bg); border-bottom: 1px solid var(--line); }
 .topbar-inner { max-width: 1400px; margin: 0 auto; padding: 10px 20px; display: flex; align-items: center; gap: 22px; flex-wrap: wrap; }
 .brand { display: flex; align-items: center; gap: 9px; }
-.brand-mark { width: 14px; height: 14px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #e2c272, var(--accent-bright) 70%); flex-shrink: 0; }
+.brand-mark { display: inline-flex; align-items: center; justify-content: center; height: 20px; padding: 0 5px; border-radius: 5px;
+    background: var(--accent); color: #fffcf6; font-size: 0.62rem; font-weight: 700; letter-spacing: 0.02em; flex-shrink: 0; }
 .brand-name { font-weight: 650; font-size: 1rem; letter-spacing: -0.01em; }
 .spot-block { display: flex; align-items: baseline; gap: 8px; font-variant-numeric: tabular-nums; flex-wrap: wrap; }
 .spot-label { color: var(--muted); font-size: 0.8rem; }
@@ -95,7 +96,7 @@ a { color: var(--text); }
 .lg-vp { background: rgba(90, 122, 153, 0.45); }
 .lg-poc { height: 0 !important; border-top: 2px dotted var(--accent-bright); }
 
-/* small charts below the gold chart */
+/* small charts below the EUR/CHF chart */
 .panes:empty { display: none; }
 .pane { border-top: 1px solid var(--line-soft); margin-top: 14px; padding-top: 10px; }
 .pane-head { display: flex; align-items: baseline; gap: 8px; }
@@ -197,9 +198,9 @@ input[type="checkbox"] { accent-color: var(--accent-bright); }
 /* ---------- macro tab */
 .macro-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 16px; align-items: start; }
 .macro-table tr.group-row td { color: var(--text); font-size: 0.8rem; font-weight: 650; padding-top: 14px; border-bottom: 1px solid var(--line); }
-.macro-grid .ship-grid { grid-template-columns: minmax(0, 1fr); }
-.ship-grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 20px; align-items: start; }
-#ship-chart { height: 220px; }
+.macro-grid .snb-grid { grid-template-columns: minmax(0, 1fr); }
+.snb-grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+#snb-chart { height: 220px; }
 
 /* ---------- news */
 .news-toolbar input[type="search"] { flex: 1 1 260px; }
@@ -258,7 +259,7 @@ a.card-toggle { text-decoration: none; }
 @media (max-width: 1100px) {
     .market-grid { grid-template-columns: minmax(0, 1fr); }
     .cot-grid { grid-template-columns: minmax(0, 1fr); }
-    .macro-grid, .ship-grid { grid-template-columns: minmax(0, 1fr); }
+    .macro-grid, .snb-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 680px) {
     body { font-size: 14.5px; }
@@ -303,3 +304,10 @@ a.card-toggle { text-decoration: none; }
     /* very narrow phones: coin, price and change only, so the header stays on one line */
     .brand-name { display: none; }
 }
+
+/* ---------- EUR/CHF additions */
+.cot-switch { margin-bottom: 10px; }
+.lg-inline { font-weight: 600; }
+.lg-inline.eur { color: var(--accent-bright); }
+.lg-inline.chf { color: var(--down-bar); }
+.opt-note { margin: 4px 16px 12px; font-size: 0.76rem; color: var(--muted); line-height: 1.45; }

@@ -3,16 +3,16 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Rano</title>
+    <title>Rano EUR/CHF</title>
     <link rel="stylesheet" href="style.css">
     <script src="https://unpkg.com/lightweight-charts@4.1.1/dist/lightweight-charts.standalone.production.js"></script>
 </head>
 <body>
     <header class="topbar">
         <div class="topbar-inner">
-            <div class="brand"><span class="brand-mark" aria-hidden="true"></span><span class="brand-name">Rano</span></div>
-            <div class="spot-block" title="Spot gold: OKX XAU/USD index">
-                <span class="spot-label">Spot</span>
+            <div class="brand"><span class="brand-mark" aria-hidden="true">EUR/CHF</span><span class="brand-name">Rano</span></div>
+            <div class="spot-block" title="EUR/CHF spot: OANDA quote via TradingView's scanner, every 3 s. Change vs the previous daily close.">
+                <span class="spot-label">EUR/CHF</span>
                 <span class="spot-price" id="hdr-spot">–</span>
                 <span class="hdr-change" id="hdr-change"></span>
                 <span class="spot-time" id="hdr-spot-time"></span>
@@ -31,11 +31,10 @@
             <div class="toolbar">
                 <div class="seg">
                     <button data-chart-mode="spot">Live chart</button>
-                    <button data-chart-mode="tradingview">Capital.com</button>
+                    <button data-chart-mode="tradingview">TradingView</button>
                 </div>
                 <div class="seg" id="tf-group">
-                    <button data-tf="1m">1m</button><button data-tf="5m">5m</button><button data-tf="15m">15m</button>
-                    <button data-tf="1H">1H</button><button data-tf="4H">4H</button><button data-tf="1D">1D</button>
+                    <button data-tf="15m">15m</button><button data-tf="1H">1H</button><button data-tf="4H">4H</button><button data-tf="1D">1D</button>
                 </div>
                 <div class="toolbar-actions">
                     <button class="tool-btn" id="open-layers" aria-haspopup="dialog">Layers <span class="count">–</span></button>
@@ -59,41 +58,40 @@
                 <div class="side-col">
                     <div class="panel zones-panel">
                         <div class="panel-head">
-                            <span class="panel-title">Order zones <span class="panel-src">OANDA + COMEX</span></span>
+                            <span class="panel-title">Order zones <span class="panel-src">OANDA + volume</span></span>
                         </div>
                         <div class="zones-meta"><span id="zones-sub"></span><span id="zones-asof"></span></div>
                         <div id="zones-list"><div class="empty">Loading…</div></div>
                         <p class="note"><b>OANDA</b>: share of OANDA clients' open orders in the zone, and how many are buy vs sell orders (one broker, refreshed every 20 min).
-                            <b>COMEX</b>: share of gold futures volume traded in the zone. The two are shown side by side, not added up.
+                            <b>VOL</b>: share of OANDA's EUR/CHF tick volume (number of price updates, not traded amounts) in the zone. The two are shown side by side, not added up.
                             Listed: the 3 most important zones above and below the price.</p>
                     </div>
 
                     <div class="panel">
                         <div class="panel-head"><span class="panel-title">Broker quotes</span></div>
                         <table class="data-table">
-                            <thead><tr><th>Source</th><th class="num">Price</th><th class="num">vs spot</th></tr></thead>
+                            <thead><tr><th>Source</th><th class="num">Price</th><th class="num">vs OANDA</th></tr></thead>
                             <tbody id="ref-quotes"><tr><td colspan="3" class="muted">Loading…</td></tr></tbody>
                         </table>
-                        <p class="note">Via TradingView, every 5 s. Capital.com's price is in the Capital.com chart.</p>
+                        <p class="note">Via TradingView's scanner, every 5 s. Difference to the OANDA quote in pips (1 pip = 0.0001).</p>
                     </div>
                 </div>
             </div>
 
             <div class="panel flow-panel">
                 <div class="panel-head">
-                    <span class="panel-title">Aggressor flow <span class="panel-src">OKX gold perp</span></span>
+                    <span class="panel-title">Retail positioning <span class="panel-src">OANDA clients, EUR/CHF</span></span>
                     <span class="muted small" id="flow-asof"></span>
                 </div>
                 <div class="cot-grid">
                     <div class="table-scroll" id="flow-table"><div class="empty">Loading…</div></div>
                     <div>
-                        <div class="cot-chart-title">Delta per 4 h (bars, right scale) · cumulative delta (line, left scale), oz</div>
+                        <div class="cot-chart-title">Long share of positions, % (line, left scale) · change per 4 h, percentage points (bars, right scale)</div>
                         <div id="flow-chart"></div>
                     </div>
                 </div>
-                <p class="note">Every trade has a buyer and a seller. "Aggressive buys" is volume where the buyer crossed the spread
-                    (market order lifting the offer), "aggressive sells" where the seller did; delta is the difference.
-                    Hourly data from OKX, kept from the first workflow run onwards (OKX itself serves 60 days).</p>
+                <p class="note">Share of OANDA clients' open EUR/CHF positions that are long or short, from OANDA's position book
+                    (one broker's retail clients, counted by number of positions, refreshed every 20 min). Hourly history saved by the workflow.</p>
             </div>
         </section>
 
@@ -107,40 +105,46 @@
                     </div>
                     <div class="table-scroll" id="macro-table"><div class="empty">Loading…</div></div>
                     <p class="note">Changes for yields and rates in basis points (1 bp = 0.01 percentage points), for prices in percent.
-                        Fed funds rate and CPI are the latest published values.</p>
+                        Spreads are computed from the two yields. Policy rates and inflation come from the ECB and SNB data portals (latest published values).</p>
                 </div>
 
-                <div class="panel ship-panel">
+                <div class="panel snb-panel">
                     <div class="panel-head">
-                        <span class="panel-title">Shipping chokepoints</span>
-                        <span class="muted small" id="ship-asof"></span>
+                        <span class="panel-title">SNB monitor <span class="panel-src">sight deposits</span></span>
+                        <span class="muted small" id="snb-asof"></span>
                     </div>
-                    <div class="ship-grid">
-                        <div class="table-scroll" id="ship-table"><div class="empty">Loading…</div></div>
+                    <div class="snb-grid">
+                        <div class="table-scroll" id="snb-table"><div class="empty">Loading…</div></div>
                         <div>
-                            <div class="cot-chart-title">Tanker transits per day, 7-day average</div>
-                            <div id="ship-chart"></div>
+                            <div class="cot-chart-title">Week-on-week change of total sight deposits (bars, right scale) · total (line, left scale), CHF bn</div>
+                            <div id="snb-chart"></div>
                         </div>
                     </div>
-                    <p class="note">Daily vessel transits from <a href="https://portwatch.imf.org/" target="_blank" rel="noopener noreferrer">IMF PortWatch</a>
-                        (satellite AIS), published with a delay of a few days. Ships that switch off their AIS transponder are not counted,
-                        so counts in conflict zones can understate real traffic.</p>
+                    <p class="note">Swiss franc sight deposits held at the SNB, weekly (Friday reference date, published on Mondays), from the
+                        <a href="https://data.snb.ch/" target="_blank" rel="noopener noreferrer">SNB data portal</a>.
+                        Raw figures only: changes in sight deposits have several causes (FX interventions, SNB operations, Confederation flows), and the SNB reports its interventions only quarterly.</p>
                 </div>
             </div>
 
             <div class="panel cot-panel">
                 <div class="panel-head">
-                    <span class="panel-title">Commitments of Traders <span class="panel-src">CFTC, COMEX gold futures</span></span>
+                    <span class="panel-title">Commitments of Traders <span class="panel-src">CFTC, CME Euro FX &amp; Swiss franc futures</span></span>
                     <span class="muted small" id="cot-asof"></span>
                 </div>
                 <div class="cot-grid">
-                    <div class="table-scroll" id="cot-table"><div class="empty">Loading…</div></div>
                     <div>
-                        <div class="cot-chart-title">Managed money net position, 52 weeks (contracts)</div>
+                        <div class="seg cot-switch" id="cot-switch">
+                            <button data-cot="eur">Euro FX</button><button data-cot="chf">Swiss franc</button>
+                        </div>
+                        <div class="table-scroll" id="cot-table"><div class="empty">Loading…</div></div>
+                    </div>
+                    <div>
+                        <div class="cot-chart-title">Leveraged funds net position, 52 weeks, contracts: <span class="lg-inline eur">Euro FX</span> (right scale) · <span class="lg-inline chf">Swiss franc</span> (left scale)</div>
                         <div id="cot-chart"></div>
                     </div>
                 </div>
-                <p class="note">Weekly positions of large traders as reported to the CFTC (Disaggregated report, futures only).
+                <p class="note">Weekly positions of large traders as reported to the CFTC (Traders in Financial Futures report, futures only).
+                    Both contracts are quoted against the US dollar (Euro FX: EUR 125,000, Swiss franc: CHF 125,000 per contract); they are shown side by side and never netted into a synthetic EUR/CHF position.
                     Source: <a href="https://www.cftc.gov/MarketReports/CommitmentsofTraders/index.htm" target="_blank" rel="noopener noreferrer">cftc.gov</a>.</p>
             </div>
         </section>
@@ -152,18 +156,12 @@
                 <button class="tool-btn filter-toggle" id="news-filter-toggle" aria-expanded="false">Filters</button>
                 <select id="news-topic">
                     <option value="all">All topics</option>
-                    <option>Gold &amp; Precious Metals</option>
-                    <option>Fed &amp; US Rates</option>
-                    <option>Economic Data</option>
-                    <option>Central Banks</option>
-                    <option>Oil &amp; Energy</option>
-                    <option>Middle East</option>
-                    <option>Trade &amp; Sanctions</option>
-                    <option>Other Geopolitics</option>
+                    <option>SNB &amp; Swiss Macro</option>
+                    <option>ECB &amp; Eurozone Macro</option>
+                    <option>EU Fiscal &amp; Politics</option>
+                    <option>FX &amp; Positioning</option>
+                    <option>Global Risk &amp; Safe Haven</option>
                     <option>Analysis &amp; commentary</option>
-                    <option>AI &amp; Tech</option>
-                    <option>Stock Markets</option>
-                    <option>Currencies</option>
                     <option>Other</option>
                 </select>
                 <select id="news-hours">
@@ -187,7 +185,7 @@
                 <div>
                     <span id="news-count">–</span>
                     <button class="chip" id="pin-filter" title="Show pinned only">★ <span id="pin-count">0</span> pinned</button>
-                    <label class="check small" title="Stories the AI marked as unrelated to gold, rates, energy or geopolitics">
+                    <label class="check small" title="Stories the AI marked as unrelated to the franc, the euro, the SNB, the ECB or safe-haven flows">
                         <input type="checkbox" id="news-show-filtered"> Show <span id="filtered-count">0</span> off-topic</label>
                 </div>
                 <div>
@@ -216,22 +214,22 @@
                 <button data-preset="all">Everything</button>
             </div>
         </div>
-        <div class="sheet-section">On the gold chart</div>
+        <div class="sheet-section">On the EUR/CHF chart</div>
         <label class="opt-row"><input type="checkbox" data-layer="zones">
-            <span><b>Order zones (OANDA + COMEX)</b><small>Bands and lines at the 3 most important $10 zones above and below the price: where OANDA clients have orders and where COMEX futures traded most.</small></span></label>
+            <span><b>Order zones (OANDA + VOL)</b><small>Bands and lines at the 3 most important zones above and below the price: where OANDA clients have orders and where OANDA's tick volume was highest.</small></span></label>
         <label class="opt-row"><input type="checkbox" data-layer="vp">
-            <span><b>Volume profile</b><small>Bars on the left edge: how much gold traded at each price in the past week, month or 3 months.</small></span></label>
+            <span><b>Volume profile</b><small>Bars on the left edge: OANDA tick volume at each price in the past week, month or 3 months.</small></span></label>
         <label class="opt-row"><input type="checkbox" data-layer="vpLines">
             <span><b>Volume zones</b><small>Lines at the price with the most trading (VOL POC) and other busy price zones.</small></span></label>
-        <div class="sheet-section">Charts below the gold chart</div>
-        <label class="opt-row"><input type="checkbox" data-pane="flow">
-            <span><b>Buy vs sell pressure</b><small>Whether market buy orders or market sell orders dominated, every 4 hours (OKX gold perp).</small></span></label>
+        <div class="sheet-section">Charts below the EUR/CHF chart</div>
+        <label class="opt-row"><input type="checkbox" data-pane="positioning">
+            <span><b>OANDA retail positioning</b><small>Share of OANDA clients' EUR/CHF positions that are long, hourly.</small></span></label>
         <label class="opt-row"><input type="checkbox" data-pane="cot">
-            <span><b>Hedge fund positioning</b><small>How many COMEX gold contracts hedge funds hold long minus short, weekly (CFTC).</small></span></label>
-        <label class="opt-row"><input type="checkbox" data-pane="real">
-            <span><b>US 10-year real yield</b><small>Interest on inflation-protected US bonds, daily (US Treasury).</small></span></label>
-        <label class="opt-row"><input type="checkbox" data-pane="hormuz">
-            <span><b>Strait of Hormuz tankers</b><small>Tankers passing per day, 7-day average (IMF PortWatch, a few days delayed).</small></span></label>
+            <span><b>CFTC COT: EUR vs. CHF</b><small>Leveraged funds' net position in Euro FX and Swiss franc futures, weekly (CFTC).</small></span></label>
+        <label class="opt-row"><input type="checkbox" data-pane="spread">
+            <span><b>EU–CH 2Y yield spread</b><small>Euro area AAA 2-year yield minus Swiss Confederation 2-year yield, daily (ECB, SNB).</small></span></label>
+        <label class="opt-row"><input type="checkbox" data-pane="snb">
+            <span><b>SNB sight deposits (weekly Δ)</b><small>Week-on-week change of total sight deposits at the SNB (SNB data portal).</small></span></label>
     </div>
 
     <div class="sheet" id="settings-sheet" role="dialog" aria-label="Chart settings" hidden>
@@ -239,13 +237,14 @@
         <div class="sheet-section">Order zones</div>
         <label class="opt-row select"><span><b>Zone size</b><small>Price width of one zone.</small></span>
             <select id="opt-zone-width">
-                <option value="5">$5</option><option value="10">$10</option><option value="20">$20</option>
+                <option value="0.001">0.0010 (10 pips)</option><option value="0.002">0.0020 (20 pips)</option>
+                <option value="0.0025">0.0025 (25 pips)</option><option value="0.005">0.0050 (50 pips)</option>
             </select></label>
         <label class="opt-row select"><span><b>Price range</b><small>How far from the price zones are looked for.</small></span>
             <select id="opt-zone-range">
-                <option value="50">±$50</option><option value="100">±$100</option><option value="200">±$200</option>
+                <option value="0.01">±0.0100 (100 pips)</option><option value="0.02">±0.0200 (200 pips)</option><option value="0.03">±0.0300 (300 pips)</option>
             </select></label>
-        <label class="opt-row select"><span><b>COMEX period</b><small>How many days of COMEX trading volume are counted.</small></span>
+        <label class="opt-row select"><span><b>Volume period</b><small>How many days of OANDA tick volume are counted.</small></span>
             <select id="opt-zone-days">
                 <option value="2">2 days</option><option value="5">5 days</option><option value="10">10 days</option>
             </select></label>
@@ -254,10 +253,7 @@
             <select id="opt-vp">
                 <option value="1W">1 week</option><option value="1M">1 month</option><option value="3M">3 months</option>
             </select></label>
-        <label class="opt-row select"><span><b>Source</b><small>COMEX futures (main market, hourly) or OKX (live).</small></span>
-            <select id="opt-vp-src" title="Volume source">
-                <option value="comex">COMEX</option><option value="okx">OKX</option>
-            </select></label>
+        <p class="opt-note">Source: OANDA EUR/CHF tick volume (hourly candles). Spot FX has no central exchange, so there is no traded-volume figure for the whole market.</p>
     </div>
 
     <footer class="footer">
@@ -274,17 +270,17 @@
     <script src="js/news.js"></script>
     <script src="js/cot.js"></script>
     <script src="js/macro.js"></script>
-    <script src="js/shipping.js"></script>
+    <script src="js/snb.js"></script>
     <script>
         (function () {
             const show = (tab) => {
                 document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
                 document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('active', p.id === `tab-${tab}`));
-                store.set('gt_tab', tab);
+                store.set('eurchf_tab', tab);
                 refitCharts();
             };
             document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => show(b.dataset.tab)));
-            show(store.get('gt_tab', 'market'));
+            show(store.get('eurchf_tab', 'market'));
             startMarket();
             startZones();
             startVolumeProfile();
@@ -293,7 +289,7 @@
             startNews();
             startCot();
             startMacro();
-            startShipping();
+            startSnb();
         })();
     </script>
 </body>
