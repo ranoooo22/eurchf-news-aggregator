@@ -49,7 +49,7 @@ const PANE_DEFS = {
             chart.applyOptions({ leftPriceScale: { visible: true, borderColor: THEME.border } });
             chart.addLineSeries({ priceScaleId: 'right', color: THEME.accent, lineWidth: 2, priceLineVisible: false, lastValueVisible: false })
                 .setData(cotLevPoints('eur'));
-            chart.addLineSeries({ priceScaleId: 'left', color: THEME.down, lineWidth: 2, priceLineVisible: false, lastValueVisible: false })
+            chart.addLineSeries({ priceScaleId: 'left', color: THEME.swiss, lineWidth: 2, priceLineVisible: false, lastValueVisible: false })
                 .setData(cotLevPoints('chf'));
         },
         legend: 'leveraged funds, long minus short contracts, 52 weeks · <span class="lg-inline eur">Euro FX</span> right scale · <span class="lg-inline chf">Swiss franc</span> left scale',

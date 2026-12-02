@@ -115,7 +115,7 @@ function updatePocLine() {
     if (!vpState.profile || !settings.layers.vpLines || settings.chartMode !== 'spot') return;
     vpLevels().forEach((l) => {
         vpState.lines.push(state.series.createPriceLine({
-            price: l.price, color: l.poc ? THEME.accent : THEME.info, lineWidth: l.poc ? 2 : 1,
+            price: l.price, color: l.poc ? THEME.gold : THEME.info, lineWidth: l.poc ? 2 : 1,
             lineStyle: LightweightCharts.LineStyle.Dotted, axisLabelVisible: true, title: l.title,
         }));
     });
@@ -146,7 +146,7 @@ function drawVolumeProfile(ctx, paneWidth, paneHeight) {
         const h = Math.max(1, Math.abs(yBot - yTop) - 1);
         const len = (ticks / vpState.max) * maxLen;
         const inValueArea = idx >= vpState.val && idx < vpState.vah;
-        ctx.fillStyle = idx === vpState.poc ? rgba('accent', 0.6)
+        ctx.fillStyle = idx === vpState.poc ? rgba('gold', 0.7)
             : inValueArea ? rgba('info', 0.38) : rgba('info', 0.18);
         ctx.fillRect(0, Math.min(yTop, yBot), len, h);
     }

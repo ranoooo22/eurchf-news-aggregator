@@ -4,15 +4,19 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Rano EUR/CHF</title>
+    <meta name="theme-color" content="#0c2340">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
     <link rel="stylesheet" href="style.css">
     <script src="https://unpkg.com/lightweight-charts@4.1.1/dist/lightweight-charts.standalone.production.js"></script>
 </head>
 <body>
     <header class="topbar">
         <div class="topbar-inner">
-            <div class="brand"><span class="brand-mark" aria-hidden="true">EUR/CHF</span><span class="brand-name">Rano</span></div>
+            <div class="brand"><span class="brand-mark" aria-hidden="true"><span class="bm-eur">EUR</span><span class="bm-chf">CHF</span></span><span class="brand-name">Rano <span class="brand-sub">Market monitor</span></span></div>
             <div class="spot-block" title="EUR/CHF spot: OANDA quote via TradingView's scanner, every 3 s. Change vs the previous daily close.">
-                <span class="spot-label">EUR/CHF</span>
+                <span class="spot-label">Spot</span>
                 <span class="spot-price" id="hdr-spot">–</span>
                 <span class="hdr-change" id="hdr-change"></span>
                 <span class="spot-time" id="hdr-spot-time"></span>

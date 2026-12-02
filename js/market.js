@@ -172,7 +172,7 @@ function initChart() {
         grid: chartGrid(),
         timeScale: { timeVisible: true, secondsVisible: false, borderColor: THEME.border, rightOffset: 6 },
         rightPriceScale: { borderColor: THEME.border },
-        crosshair: { mode: LightweightCharts.CrosshairMode.Normal, vertLine: { color: '#b9ae99' }, horzLine: { color: '#b9ae99' } },
+        crosshair: { mode: LightweightCharts.CrosshairMode.Normal, vertLine: { color: THEME.crosshair }, horzLine: { color: THEME.crosshair } },
         localization: { priceFormatter: (p) => fmtPx(p) },
     });
     state.series = state.chart.addCandlestickSeries({
@@ -240,7 +240,7 @@ function loadTradingView() {
         new window.TradingView.widget({
             container_id: 'tv-widget', symbol: 'CAPITALCOM:EURCHF', interval: '5',
             timezone: 'Etc/UTC', theme: 'light', style: '1', locale: 'en', autosize: true,
-            allow_symbol_change: true, hide_side_toolbar: false, backgroundColor: '#fffcf6', gridColor: 'rgba(230, 221, 204, 0.5)',
+            allow_symbol_change: true, hide_side_toolbar: false, backgroundColor: '#ffffff', gridColor: 'rgba(221, 227, 236, 0.6)',
         });
     };
     s.onerror = () => { $('tv-widget').innerHTML = '<div class="empty">TradingView could not be loaded.</div>'; };
