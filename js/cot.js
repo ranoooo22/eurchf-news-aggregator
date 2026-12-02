@@ -121,7 +121,7 @@ function renderCotChart() {
         });
         registerFitOnShow(cotState.chart);
         cotState.series.eur = cotState.chart.addLineSeries({ priceScaleId: 'right', color: THEME.accent, lineWidth: 2, priceLineVisible: false });
-        cotState.series.chf = cotState.chart.addLineSeries({ priceScaleId: 'left', color: THEME.down, lineWidth: 2, priceLineVisible: false });
+        cotState.series.chf = cotState.chart.addLineSeries({ priceScaleId: 'left', color: THEME.swiss, lineWidth: 2, priceLineVisible: false });
     }
     cotState.series.eur.setData(cotLevPoints('eur'));
     cotState.series.chf.setData(cotLevPoints('chf'));
