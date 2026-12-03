@@ -71,11 +71,11 @@ FEEDS = {
     "ECB Statistics": "https://www.ecb.europa.eu/rss/statpress.html",
     "CNBC Economy": "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=20910258",
     "CNBC Europe": "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=19794221",
-    "Euronews Business": "https://www.euronews.com/rss?level=vertical&name=business",
+    "Euronews": "https://www.euronews.com/rss",
     "Investing.com Forex": "https://www.investing.com/rss/news_1.rss",
     "Investing.com Economy": "https://www.investing.com/rss/news_14.rss",
     "Investing.com Economic Data": "https://www.investing.com/rss/news_95.rss",
-    "GN Swiss Franc": google_news('EUR/CHF OR "Swiss franc" OR CHF'),
+    "GN Swiss Franc": google_news('EUR/CHF OR EURCHF OR "Swiss franc" OR "USD/CHF"'),
     "GN SNB & Swiss Macro": google_news('"Swiss National Bank" OR "Martin Schlegel" OR "SNB sight deposits" OR "Swiss inflation" OR "Swiss economy"'),
     "GN ECB & Eurozone": google_news('ECB OR "European Central Bank" OR Lagarde OR "eurozone inflation" OR HICP'),
     "GN EU Bonds & Data": google_news('"Bund yield" OR "OAT spread" OR "eurozone PMI" OR "German economy" OR IFO OR ZEW'),
@@ -114,6 +114,7 @@ FILLER_RE = re.compile(
     r"|elliott wave|should you buy|to buy now|stocks? to buy|better buy|buy the dip"
     r"|is it time to (?:buy|sell)|should you sell|top \d+ stocks|millionaire|could make you rich"
     r"|price target|how to trade|trade idea|trading signal"
+    r"|seasonal returns chart|latest stock news and headlines|historical prices"
     r"|analysts? (?:believe|see|expect)\b.*\bcould\b|could (?:rally|soar|surge|double|triple|plunge))\b",
     re.IGNORECASE)
 
@@ -140,9 +141,20 @@ KEYWORDS = [
 ]
 KEYWORD_RE = re.compile(r"\b(?:" + "|".join(KEYWORDS) + r")\b", re.IGNORECASE)
 
-# feeds that only carry central bank or market news: no keyword filter (Gemini still judges relevance)
-UNFILTERED_FEEDS = {"SNB", "ECB Press", "ECB Statistics", "Investing.com Forex",
-                    "Investing.com Economy", "Investing.com Economic Data"}
+# central bank feeds: no keyword filter (Gemini still judges relevance)
+UNFILTERED_FEEDS = {"SNB", "ECB Press", "ECB Statistics"}
+
+# broad market feeds (mostly USD, JPY, GBP, US data): only stories that name the franc,
+# Switzerland or the euro area get through
+CORE_KEYWORDS = [
+    r"eurchf", r"eur/chf", r"usd/chf", r"chf", r"swiss", r"francs?", r"switzerland", r"snb", r"schlegel",
+    r"saron", r"ecb", r"european central bank", r"lagarde", r"eurozone", r"euro ?area", r"euro",
+    r"eur/usd", r"hicp", r"eurostat", r"bundesbank", r"bunds?", r"germany", r"german", r"france", r"french",
+    r"italy", r"italian", r"btps?", r"oat", r"ifo", r"zew", r"european union", r"\beu\b", r"brussels",
+    r"safe[- ]havens?",
+]
+CORE_KEYWORD_RE = re.compile(r"\b(?:" + "|".join(CORE_KEYWORDS) + r")\b", re.IGNORECASE)
+STRICT_FEEDS = {"Investing.com Forex", "Investing.com Economy", "Investing.com Economic Data", "Euronews"}
 
 TOPICS = [
     "SNB & Swiss Macro", "ECB & Eurozone Macro", "EU Fiscal & Politics",
@@ -220,7 +232,8 @@ def fetch_feed(item):
                 desc = clean_text(e.get("summary", e.get("description", "")))[:400]
             # curated market sections (Investing.com) skip the keyword list; Gemini still judges relevance
             text = f"{title} {desc}"
-            if FILLER_RE.search(text) or (name not in UNFILTERED_FEEDS and not passes_filter(text)):
+            if FILLER_RE.search(text) or (name not in UNFILTERED_FEEDS and not passes_filter(text)) \
+                    or (name in STRICT_FEEDS and not CORE_KEYWORD_RE.search(text)):
                 continue
             ts = entry_timestamp(e) or time.time()
             ts = min(ts, time.time())
@@ -512,7 +525,8 @@ def load_clusters():
 
 def main():
     now = time.time()
-    clusters = [c for c in load_clusters() if now - c["last_ts"] <= RETENTION_HOURS * 3600]
+    clusters = [c for c in load_clusters() if now - c["last_ts"] <= RETENTION_HOURS * 3600
+                and not all(FILLER_RE.search(a["title"]) for a in c["articles"])]  # drop filler kept by older rules
     known_links = {a["link"] for c in clusters for a in c["articles"]}
 
     print("Fetching feeds...")

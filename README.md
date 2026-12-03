@@ -29,7 +29,7 @@ No AI analysis, signals or predictions. Human analysts' commentary is shown as s
 | Yields, spreads, policy rates, inflation | ECB Data Portal (euro area AAA 2Y/10Y, deposit rate, HICP) and SNB Data Portal (Confederation 2Y/10Y `rendeiduebd`, policy rate & SARON `snbgwdzid`, CPI `plkoprinfla`) (`macro.json`) | every 6 h |
 | SNB sight deposits & FX investments | SNB Data Portal, cubes `snbgwdchfsgw` and `snbbipo` (`snb.json`) | weekly (Mondays), checked every 6 h |
 | COT report | CFTC Public Reporting API, TFF futures only (Euro FX 099741, Swiss franc 092741) | weekly (Fridays), in the browser |
-| News | SNB and ECB RSS, CNBC, Euronews, Investing.com, Google News searches (`data.json`) | each workflow run |
+| News | SNB and ECB RSS, CNBC, Euronews, Investing.com (Investing.com and Euronews only with franc, Swiss or euro-area terms), Google News searches (`data.json`) | each workflow run |
 | Analysis & commentary | ING Think, FXEmpire, Investing.com (RSS), Google News for FXStreet, Saxo, Commerzbank, Danske Bank, MUFG (`analysis.json`) | each workflow run |
 
 Anything fetched by the visitor's browser can be blocked by a provider for the visitor's country; the page then shows that source as unavailable.
