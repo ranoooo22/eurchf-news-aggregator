@@ -251,6 +251,36 @@ def latest(points):
     return {"date": d, "value": points[d]}
 
 
+def ecb_spf():
+    """ECB Survey of Professional Forecasters, euro area HICP inflation, average point forecast:
+    the latest survey round's forecasts for the next two calendar years and the longer term, each
+    with the value from the round before. Quarterly; series keys SPF/Q.U2.HICP.POINT.<horizon>.Q.AVG."""
+    year = datetime.now(timezone.utc).year
+    res = requests.get(ECB_API + "SPF/Q.U2.HICP.POINT..Q.AVG",
+                       params={"format": "csvdata", "detail": "dataonly", "startPeriod": f"{year - 2}-Q1"},
+                       headers=HTTP_HEADERS, timeout=60)
+    res.raise_for_status()
+    by_horizon = {}
+    for row in csv.DictReader(io.StringIO(res.text)):
+        if row.get("OBS_VALUE"):
+            by_horizon.setdefault(row["FCT_HORIZON"], {})[row["TIME_PERIOD"]] = float(row["OBS_VALUE"])
+    rounds = sorted({p for obs in by_horizon.values() for p in obs})
+    if not rounds:
+        raise ValueError("no SPF data")
+    latest_round = rounds[-1]
+    round_year = int(latest_round[:4])
+    out = []
+    for h in (str(round_year + 1), str(round_year + 2), "LT"):
+        obs = by_horizon.get(h, {})
+        if latest_round not in obs:
+            continue
+        before = [p for p in sorted(obs) if p < latest_round]
+        out.append({"horizon": h, "value": round(obs[latest_round], 2),
+                    "prev": round(obs[before[-1]], 2) if before else None,
+                    "prev_round": before[-1] if before else None})
+    return {"round": latest_round, "rows": out}
+
+
 def update_macro():
     if read_json(MACRO_FILE, {}).get("rows") and data_age_hours(MACRO_FILE) < MACRO_REFRESH_HOURS:
         return
@@ -278,6 +308,12 @@ def update_macro():
         rows.append({"date": d, "eu_2y": e2, "ch_2y": c2, "spread_2y": spread(e2, c2),
                      "eu_10y": e10, "ch_10y": c10, "spread_10y": spread(e10, c10)})
 
+    try:
+        spf = ecb_spf()
+    except Exception as ex:  # optional: the rest of the macro data is still saved
+        print(f"ECB SPF failed: {ex}")
+        spf = read_json(MACRO_FILE, {}).get("spf")
+
     series = {
         "ecb_dfr": ("ECB deposit facility rate", ecb["ecb_dfr"]),
         "snb_rate": ("SNB policy rate", rates.get(("LZ",), {})),
@@ -291,9 +327,11 @@ def update_macro():
             "eu_2y, eu_10y": "ECB Data Portal, euro area AAA government bond yield curve (spot rates)",
             "ch_2y, ch_10y": "SNB Data Portal, cube rendeiduebd (spot rates on Swiss Confederation bonds)",
             "ecb_dfr, eu_hicp": "ECB Data Portal", "snb_rate, saron": "SNB Data Portal, cube snbgwdzid",
-            "ch_cpi": "SNB Data Portal, cube plkoprinfla (SFSO national CPI)"},
+            "ch_cpi": "SNB Data Portal, cube plkoprinfla (SFSO national CPI)",
+            "spf": "ECB Data Portal, Survey of Professional Forecasters, HICP inflation, average point forecast"},
         "unit": "%",
         "rows": rows,
+        "spf": spf,
         "latest": {k: latest(pts) for k, (_, pts) in series.items()},
         "series": {k: {"label": label, "unit": "%", "points": [[d, v] for d, v in sorted(pts.items())]}
                    for k, (label, pts) in series.items()},

@@ -101,6 +101,30 @@
 
         <!-- MACRO -->
         <section id="tab-macro" class="tab-panel">
+            <div class="panel infl-panel">
+                <div class="panel-head">
+                    <span class="panel-title">Inflation <span class="panel-src">Switzerland, euro area, Germany</span></span>
+                    <span class="muted small" id="infl-status"></span>
+                </div>
+                <div class="infl-grid">
+                    <div>
+                        <div class="table-scroll" id="infl-reported"><div class="empty">Loading…</div></div>
+                        <div class="table-scroll infl-sub" id="infl-expect"></div>
+                    </div>
+                    <div>
+                        <div class="cot-chart-title">Upcoming releases: Switzerland, euro area, Germany</div>
+                        <!-- the widget sets height:100% on its container, so the fixed height sits on a wrapper -->
+                        <div class="econ-calendar"><div class="tradingview-widget-container" id="econ-calendar"></div></div>
+                    </div>
+                </div>
+                <p class="note">Published data: latest value, the month it refers to and the value before it, via TradingView.
+                    Year-on-year and month-on-month figures can refer to different months.
+                    Professional forecasters: ECB Survey of Professional Forecasters, quarterly, from the
+                    <a href="https://data.ecb.europa.eu/" target="_blank" rel="noopener noreferrer">ECB data portal</a>.
+                    There is no market-based euro area inflation expectation here: no free source could be verified.
+                    Calendar: TradingView, with forecasts and actual values as TradingView publishes them.</p>
+            </div>
+
             <div class="macro-grid">
                 <div class="panel">
                     <div class="panel-head">
@@ -109,7 +133,7 @@
                     </div>
                     <div class="table-scroll" id="macro-table"><div class="empty">Loading…</div></div>
                     <p class="note">Changes for yields and rates in basis points (1 bp = 0.01 percentage points), for prices in percent.
-                        Spreads are computed from the two yields. Policy rates and inflation come from the ECB and SNB data portals (latest published values).</p>
+                        Spreads are computed from the two yields. Policy rates come from the ECB and SNB data portals (latest published values); inflation is in the Inflation panel above.</p>
                 </div>
 
                 <div class="panel snb-panel">
@@ -275,6 +299,7 @@
     <script src="js/cot.js"></script>
     <script src="js/macro.js"></script>
     <script src="js/snb.js"></script>
+    <script src="js/inflation.js"></script>
     <script>
         (function () {
             const show = (tab) => {
@@ -294,6 +319,7 @@
             startCot();
             startMacro();
             startSnb();
+            startInflation();
         })();
     </script>
 </body>

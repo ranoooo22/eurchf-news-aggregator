@@ -36,14 +36,12 @@ const MACRO_ROWS = [
     { group: 'Equities & risk', sym: 'TVC:SX5E', label: 'Euro Stoxx 50', kind: 'price', digits: 2 },
     { group: 'Equities & risk', sym: 'TVC:VIX', label: 'VIX', kind: 'price', digits: 2 },
     { group: 'Equities & risk', sym: 'FX:UKOIL', label: 'Brent crude', kind: 'price', digits: 2 },
-    { group: 'Policy rates & inflation', daily: 'snb_rate', label: 'SNB policy rate', kind: 'yield', digits: 2, unit: '%' },
-    { group: 'Policy rates & inflation', daily: 'saron', label: 'SARON', kind: 'yield', digits: 2, unit: '%' },
-    { group: 'Policy rates & inflation', daily: 'ecb_dfr', label: 'ECB deposit facility rate', kind: 'yield', digits: 2, unit: '%' },
-    { group: 'Policy rates & inflation', daily: 'ch_cpi', label: 'Swiss CPI inflation (YoY)', kind: 'level', digits: 1, unit: '%' },
-    { group: 'Policy rates & inflation', daily: 'eu_hicp', label: 'Euro area HICP inflation (YoY)', kind: 'level', digits: 1, unit: '%' },
+    { group: 'Policy rates', daily: 'snb_rate', label: 'SNB policy rate', kind: 'yield', digits: 2, unit: '%' },
+    { group: 'Policy rates', daily: 'saron', label: 'SARON', kind: 'yield', digits: 2, unit: '%' },
+    { group: 'Policy rates', daily: 'ecb_dfr', label: 'ECB deposit facility rate', kind: 'yield', digits: 2, unit: '%' },
 ];
 
-const macroState = { daily: null, rows: [], latest: {} };
+const macroState = { daily: null, rows: [], latest: {}, spf: null };
 
 // Value `n` periods ago from a current value and a % performance figure.
 const pastFromPerf = (last, perf) => (perf === null || perf === undefined ? null : last / (1 + perf / 100));
@@ -65,6 +63,8 @@ async function loadDailyMacro() {
         macroState.daily = data.series || null;
         macroState.rows = data.rows || [];
         macroState.latest = data.latest || {};
+        macroState.spf = data.spf || null;
+        if (typeof renderInflation === 'function') renderInflation();
         if (typeof refreshPanes === 'function') refreshPanes();
     } catch (e) {
         macroState.daily = null;

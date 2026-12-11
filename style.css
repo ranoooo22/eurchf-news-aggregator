@@ -231,13 +231,22 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .range-bar span { position: absolute; top: -3px; width: 3px; height: 12px; margin-left: -1px; background: var(--navy); border-radius: 1px; }
 
 /* ---------- macro tab */
+/* ---------- inflation */
+.infl-panel { margin-bottom: 16px; }
+.infl-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+.infl-sub { margin-top: 16px; }
+.infl-table td { white-space: normal; vertical-align: top; }
+.infl-table td .small { font-weight: 400; }
+@media (min-width: 681px) { .infl-table td.num .small { white-space: nowrap; } }
+.econ-calendar { height: 560px; border: 1px solid var(--line-soft); border-radius: var(--radius-sm); overflow: hidden; background: var(--panel); }
+
 .macro-grid { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 16px; align-items: start; }
 .macro-table td, .macro-table th { padding-left: 6px; padding-right: 6px; }
 .macro-table td:first-child { white-space: normal; min-width: 150px; }
 .macro-table td:first-child .small { white-space: nowrap; }
-.macro-table tr.group-row td { color: var(--accent); font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
+.macro-table tr.group-row td, .infl-table tr.group-row td { color: var(--accent); font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
     padding-top: 16px; border-bottom: 1px solid var(--accent-line); background: transparent; }
-.macro-table tbody tr.group-row:hover td { background: transparent; }
+.macro-table tbody tr.group-row:hover td, .infl-table tbody tr.group-row:hover td { background: transparent; }
 .macro-grid .snb-grid { grid-template-columns: minmax(0, 1fr); }
 .snb-grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 20px; align-items: start; }
 #snb-chart { height: 220px; }
@@ -302,7 +311,7 @@ a.card-toggle { text-decoration: none; }
 @media (max-width: 1100px) {
     .market-grid { grid-template-columns: minmax(0, 1fr); }
     .cot-grid { grid-template-columns: minmax(0, 1fr); }
-    .macro-grid, .snb-grid { grid-template-columns: minmax(0, 1fr); }
+    .macro-grid, .snb-grid, .infl-grid { grid-template-columns: minmax(0, 1fr); }
     .brand-sub { display: none; }
 }
 @media (max-width: 680px) {
@@ -344,6 +353,10 @@ a.card-toggle { text-decoration: none; }
     .chart-wrap { height: 400px; }
     .news-toolbar select { flex: 1 1 45%; }
     .news-card { padding: 12px 14px 8px; }
+    /* inflation: the three columns fit a phone without sideways scrolling */
+    #infl-reported .infl-table td:first-child .small { display: none; }
+    .infl-table th, .infl-table td { padding-left: 5px; padding-right: 5px; }
+    .infl-table th { font-size: 0.64rem; letter-spacing: 0.03em; }
 }
 @media (max-width: 400px) {
     /* narrow phones: monogram, price and change only, so the header stays on one line */
