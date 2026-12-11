@@ -244,7 +244,7 @@ function renderLevelsPanel(rows) {
             return `touched <b>${t.touches}×</b> in ${lvDuration(t.ms)}, not broken; ${lvTicks(t.ticks)} ticks in the band next to it`;
         };
         nowEl.innerHTML = `<div class="lv-now">
-            <div class="lv-now-head"><b>${lvPx(band)} – ${lvPx(band + 1)}</b>
+            <div class="lv-now-head"><b>${lvPx(band)}–${lvPx(band + 1)}</b>
                 <span class="muted">${since === null ? 'price just arrived' : `closing in this band for ${crossesGap || atLeast ? 'at least ' : ''}${lvDuration(mins)}`}</span></div>
             <div class="lv-now-line">OANDA ticks in this band meanwhile: <b>${lvTicks(ticks)}</b>${hasLive ? ' <span class="muted">(live minutes have no tick counts)</span>' : ''}</div>
             <div class="lv-now-line">Above, ${lvPx(band + 1)}: ${edge(band + 1, true)}</div>
@@ -275,7 +275,7 @@ function renderLevelsPanel(rows) {
     $('levels-busy').innerHTML = top.length ? `<table class="data-table">
         <thead><tr><th>Level</th><th class="num">OANDA ticks</th><th class="num">Time there</th><th class="lv-bar-cell"></th></tr></thead>
         <tbody>${top.map(([lvl, [ticks, secs]]) => `<tr class="${lvLevelOf(spotU) === lvl ? 'lv-current' : ''}">
-            <td><b>${lvPx(lvl)}</b><span class="lv-side"> – ${lvPx(lvl + 1)}</span></td><td class="num">${lvTicks(ticks)}</td>
+            <td><b>${lvPx(lvl)}</b><span class="lv-side">–${lvPx(lvl + 1)}</span></td><td class="num">${lvTicks(ticks)}</td>
             <td class="num">${lvSecs(secs)}</td>
             <td class="lv-bar-cell"><span class="zone-bar"><span class="zb-vol" style="width:${(ticks / max) * 100}%"></span></span></td>
         </tr>`).join('')}</tbody></table>`
