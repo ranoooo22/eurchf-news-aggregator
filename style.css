@@ -167,6 +167,10 @@ label.check { display: inline-flex; align-items: center; gap: 6px; cursor: point
 input[type="checkbox"] { accent-color: var(--accent); }
 .link-btn { background: none; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 3px 11px; cursor: pointer; font-size: 0.78rem; font-weight: 550; color: var(--text-2); }
 .link-btn:hover { border-color: var(--accent-line); color: var(--accent); }
+.filter-toggle.active { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent); font-weight: 650; }
+.news-filter-note { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; padding: 10px 14px;
+    background: var(--accent-soft); border: 1px solid var(--accent-line); border-radius: var(--radius); color: var(--text-2); font-size: 0.85rem; }
+.news-filter-note b { color: var(--accent); }
 .chip { background: var(--gold-soft); border: 1px solid #ecd68a; color: var(--gold-ink); border-radius: 999px; padding: 2px 10px; cursor: pointer; font-size: 0.78rem; font-weight: 650; margin: 0 8px; }
 
 /* ---------- market */
@@ -217,7 +221,16 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .swatch { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
 
 /* ---------- COT */
-.cot-panel, .flow-panel { margin-top: 16px; }
+.cot-panel, .flow-panel, .levels-panel { margin-top: 16px; }
+/* ---------- price levels */
+.lv-sub { margin-top: 16px; }
+.lv-now { border: 1px solid var(--line-soft); border-left: 3px solid var(--gold); border-radius: var(--radius-sm); background: var(--inset); padding: 10px 12px; font-size: 0.86rem; }
+.lv-now-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-bottom: 4px; font-variant-numeric: tabular-nums; }
+.lv-now-head b { font-size: 1rem; }
+.lv-now-line { padding: 2px 0; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.lv-current td { background: var(--accent-soft); }
+.lv-bar-cell { width: 90px; min-width: 70px; }
+.lv-side { color: var(--muted); font-weight: 400; }
 #flow-chart { height: 220px; }
 .cot-grid { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 20px; align-items: start; }
 .cot-chart-title { font-size: 0.78rem; color: var(--muted); margin-bottom: 6px; }
@@ -227,13 +240,22 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .range-bar span { position: absolute; top: -3px; width: 3px; height: 12px; margin-left: -1px; background: var(--navy); border-radius: 1px; }
 
 /* ---------- macro tab */
+/* ---------- inflation */
+.infl-panel { margin-bottom: 16px; }
+.infl-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+.infl-sub { margin-top: 16px; }
+.infl-table td { white-space: normal; vertical-align: top; }
+.infl-table td .small { font-weight: 400; }
+@media (min-width: 681px) { .infl-table td.num .small { white-space: nowrap; } }
+.econ-calendar { height: 560px; border: 1px solid var(--line-soft); border-radius: var(--radius-sm); overflow: hidden; background: var(--panel); }
+
 .macro-grid { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 16px; align-items: start; }
 .macro-table td, .macro-table th { padding-left: 6px; padding-right: 6px; }
 .macro-table td:first-child { white-space: normal; min-width: 150px; }
 .macro-table td:first-child .small { white-space: nowrap; }
-.macro-table tr.group-row td { color: var(--accent); font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
+.macro-table tr.group-row td, .infl-table tr.group-row td { color: var(--accent); font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
     padding-top: 16px; border-bottom: 1px solid var(--accent-line); background: transparent; }
-.macro-table tbody tr.group-row:hover td { background: transparent; }
+.macro-table tbody tr.group-row:hover td, .infl-table tbody tr.group-row:hover td { background: transparent; }
 .macro-grid .snb-grid { grid-template-columns: minmax(0, 1fr); }
 .snb-grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 20px; align-items: start; }
 #snb-chart { height: 220px; }
@@ -298,7 +320,7 @@ a.card-toggle { text-decoration: none; }
 @media (max-width: 1100px) {
     .market-grid { grid-template-columns: minmax(0, 1fr); }
     .cot-grid { grid-template-columns: minmax(0, 1fr); }
-    .macro-grid, .snb-grid { grid-template-columns: minmax(0, 1fr); }
+    .macro-grid, .snb-grid, .infl-grid { grid-template-columns: minmax(0, 1fr); }
     .brand-sub { display: none; }
 }
 @media (max-width: 680px) {
@@ -340,6 +362,16 @@ a.card-toggle { text-decoration: none; }
     .chart-wrap { height: 400px; }
     .news-toolbar select { flex: 1 1 45%; }
     .news-card { padding: 12px 14px 8px; }
+    /* inflation: the three columns fit a phone without sideways scrolling */
+    #infl-reported .infl-table td:first-child .small { display: none; }
+    /* price levels: secondary values and bars hidden so the tables fit 390 px */
+    .lv-bar-cell, .levels-panel .lv-side { display: none; }
+    .levels-panel .data-table { font-size: 0.78rem; }
+    .levels-panel .data-table td, .levels-panel .data-table th { padding: 6px 3px; }
+    .levels-panel .data-table th { white-space: normal; font-size: 0.6rem; letter-spacing: 0.02em; }
+    .lv-tests td:nth-child(3), .lv-tests td:nth-child(4) { white-space: normal; }
+    .infl-table th, .infl-table td { padding-left: 5px; padding-right: 5px; }
+    .infl-table th { font-size: 0.64rem; letter-spacing: 0.03em; }
 }
 @media (max-width: 400px) {
     /* narrow phones: monogram, price and change only, so the header stays on one line */

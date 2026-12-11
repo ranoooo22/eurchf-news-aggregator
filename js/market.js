@@ -45,11 +45,13 @@ const settings = Object.assign({
     zoneRange: 0.02,     // zones within ± this of spot (200 pips)
     zoneDays: 5,         // days of OANDA tick volume counted
     vp: '1M',            // volume profile window: '1W' | '1M' | '3M'
+    lvPeriod: '24h',     // price levels, busiest levels: '4h' | '24h' | '1W'
 }, store.get(SETTINGS_KEY, {}));
 settings.layers = Object.assign({ ...DEFAULT_LAYERS }, settings.layers);
 settings.panes = Object.assign({ ...DEFAULT_PANES }, settings.panes);
 if (!TIMEFRAMES.includes(settings.tf)) settings.tf = '1H';
 if (!['1W', '1M', '3M'].includes(settings.vp)) settings.vp = '1M';
+if (!['4h', '24h', '1W'].includes(settings.lvPeriod)) settings.lvPeriod = '24h';
 
 function saveSettings() { store.set(SETTINGS_KEY, settings); }
 saveSettings();
@@ -126,6 +128,7 @@ async function pollSpot() {
         state.changeAbs = d[1] === null ? null : Number(d[1]);
         state.changePct = d[2] === null ? null : Number(d[2]);
         state.spotTs = Date.now() / 1000;
+        if (typeof lvOnSpot === 'function') lvOnSpot(state.spot, Date.now()); // live minutes for the price levels panel
         renderSpotHeader();
         applySpotToCandles();
     } catch (e) {
