@@ -221,7 +221,16 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .swatch { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
 
 /* ---------- COT */
-.cot-panel, .flow-panel { margin-top: 16px; }
+.cot-panel, .flow-panel, .levels-panel { margin-top: 16px; }
+/* ---------- price levels */
+.lv-sub { margin-top: 16px; }
+.lv-now { border: 1px solid var(--line-soft); border-left: 3px solid var(--gold); border-radius: var(--radius-sm); background: var(--inset); padding: 10px 12px; font-size: 0.86rem; }
+.lv-now-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-bottom: 4px; font-variant-numeric: tabular-nums; }
+.lv-now-head b { font-size: 1rem; }
+.lv-now-line { padding: 2px 0; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.lv-current td { background: var(--accent-soft); }
+.lv-bar-cell { width: 90px; min-width: 70px; }
+.lv-side { color: var(--muted); font-weight: 400; }
 #flow-chart { height: 220px; }
 .cot-grid { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 20px; align-items: start; }
 .cot-chart-title { font-size: 0.78rem; color: var(--muted); margin-bottom: 6px; }
@@ -355,6 +364,12 @@ a.card-toggle { text-decoration: none; }
     .news-card { padding: 12px 14px 8px; }
     /* inflation: the three columns fit a phone without sideways scrolling */
     #infl-reported .infl-table td:first-child .small { display: none; }
+    /* price levels: secondary values and bars hidden so the tables fit 390 px */
+    .lv-bar-cell, .levels-panel .lv-side { display: none; }
+    .levels-panel .data-table { font-size: 0.78rem; }
+    .levels-panel .data-table td, .levels-panel .data-table th { padding: 6px 3px; }
+    .levels-panel .data-table th { white-space: normal; font-size: 0.6rem; letter-spacing: 0.02em; }
+    .lv-tests td:nth-child(3), .lv-tests td:nth-child(4) { white-space: normal; }
     .infl-table th, .infl-table td { padding-left: 5px; padding-right: 5px; }
     .infl-table th { font-size: 0.64rem; letter-spacing: 0.03em; }
 }

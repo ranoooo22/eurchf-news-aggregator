@@ -82,6 +82,32 @@
                 </div>
             </div>
 
+            <div class="panel levels-panel">
+                <div class="panel-head">
+                    <span class="panel-title">Price levels <span class="panel-src">10-pip levels · OANDA EUR/CHF (mid), tick counts, not traded volume</span></span>
+                    <span class="muted small" id="levels-asof"></span>
+                </div>
+                <div class="cot-grid">
+                    <div>
+                        <div class="cot-chart-title">Right now</div>
+                        <div id="levels-now"><div class="empty">Loading…</div></div>
+                        <div class="cot-chart-title lv-sub">Hardest-fought level tests, last 24 h</div>
+                        <div class="table-scroll" id="levels-tests"></div>
+                    </div>
+                    <div>
+                        <div class="cot-chart-title" id="levels-busy-title">Busiest levels</div>
+                        <div class="table-scroll" id="levels-busy"></div>
+                    </div>
+                </div>
+                <p class="note">A level test: the price is in the 10-pip band next to a level (0.9300, 0.9310, …).
+                    It <b>broke</b> once a minute closes 3 pips beyond the level, it <b>held</b> once a minute closes 20 pips back on its own side.
+                    A touch: the minute's high (low) comes within 1 pip of the level. Shown: the 12 tests with the most ticks in the band, among
+                    breaks that took at least 3 minutes or 2 touches and holds with at least one touch.
+                    <b>Ticks</b> are price updates at OANDA, not traded volume: spot FX trades over the counter and has no exchange-wide volume,
+                    and this is one broker. Data: OANDA 5-second candles, saved by the workflow every 15 min; after that, the live spot price
+                    adds minutes since the page was opened (without tick counts).</p>
+            </div>
+
             <div class="panel flow-panel">
                 <div class="panel-head">
                     <span class="panel-title">Retail positioning <span class="panel-src">OANDA clients, EUR/CHF</span></span>
@@ -277,11 +303,16 @@
                 <option value="2">2 days</option><option value="5">5 days</option><option value="10">10 days</option>
             </select></label>
         <div class="sheet-section">Volume profile</div>
-        <label class="opt-row select"><span><b>Period</b><small>How far back trading volume is counted.</small></span>
+        <label class="opt-row select"><span><b>Period</b><small>How far back OANDA tick volume is counted.</small></span>
             <select id="opt-vp">
                 <option value="1W">1 week</option><option value="1M">1 month</option><option value="3M">3 months</option>
             </select></label>
         <p class="opt-note">Source: OANDA EUR/CHF tick volume (hourly candles). Spot FX has no central exchange, so there is no traded-volume figure for the whole market.</p>
+        <div class="sheet-section">Price levels</div>
+        <label class="opt-row select"><span><b>Period</b><small>Period of the busiest levels (level tests: always 24 h).</small></span>
+            <select id="opt-lv-period">
+                <option value="4h">4 hours</option><option value="24h">24 hours</option><option value="1W">1 week</option>
+            </select></label>
     </div>
 
     <footer class="footer">
@@ -293,6 +324,7 @@
     <script src="js/zones.js"></script>
     <script src="js/volprofile.js"></script>
     <script src="js/flow.js"></script>
+    <script src="js/levels.js"></script>
     <script src="js/layers.js"></script>
     <script src="js/panes.js"></script>
     <script src="js/news.js"></script>
@@ -314,6 +346,7 @@
             startZones();
             startVolumeProfile();
             startFlow();
+            startLevels();
             startLayers();
             startNews();
             startCot();

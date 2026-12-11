@@ -4,8 +4,11 @@ or the news update. Everything here is stored as raw data: no signals, no scores
 - OANDA: completed EUR/CHF candles (H1 for 100 days, M15 for ~5 days) with tick volume
   -> oanda_volume.json, for the live chart, the volume profile and the order zones
 - OANDA: client position book (snapshot near spot + hourly long/short history) -> oanda_positions.json
+- OANDA: 5-second mid candles -> levels.json (price levels monitor: ticks and time at each 10-pip
+  level, per minute for 36 h and per hour for 8 days, minute high/low/close for level tests)
 - ECB Data Portal + SNB Data Portal: euro area and Swiss 2Y/10Y yields and their spreads,
-  ECB deposit rate, SNB policy rate, SARON, HICP and Swiss CPI -> macro.json
+  ECB deposit rate, SNB policy rate, SARON, HICP, Swiss CPI and the ECB Survey of Professional
+  Forecasters (HICP) -> macro.json
 - SNB Data Portal: weekly sight deposits and monthly foreign currency investments -> snb.json
 - EUR/CHF, SNB and ECB analysis from analyst publishers (RSS feeds, Google News for the rest)
   -> analysis.json (listed as published: no clustering, no AI summary)
@@ -43,6 +46,13 @@ POSITIONS_KEEP_DAYS = 100
 POSITIONS_SNAPSHOT_RANGE = 0.015   # buckets within +-1.5 % of spot in the stored snapshot
 POSITIONS_BACKFILL_STEP_H = 4      # backfilled history: one snapshot every 4 hours
 POSITIONS_BACKFILL_PER_RUN = 24    # past snapshots requested per run until the history is complete
+
+LEVELS_FILE = "levels.json"
+LEVEL_STEP = 0.0010            # 10-pip levels; a level is stored as its band index (band = [i, i+1) * step)
+LEVELS_KEEP_MINUTES_H = 36     # minute rows: level tests of the last 24 h and the 4 h / 24 h tables
+LEVELS_KEEP_HOURS_D = 8        # hourly rows: the 1-week table
+LEVELS_S5_COUNT = 5000         # OANDA's maximum per request: ~7 h of 5-second candles
+LEVELS_MAX_REQUESTS = 12       # first run: 36 h in ~6 requests (fewer candles when the price stands still)
 
 MACRO_FILE = "macro.json"
 MACRO_REFRESH_HOURS = 6       # daily data; no need to fetch every 15 min
@@ -214,6 +224,89 @@ def update_oanda_positions():
         "columns": ["ts_ms", "price", "long_pct", "short_pct"]}, {"rows": kept})
     last = kept[-1]
     print(f"OANDA positions: {len(kept)} points, latest {last[2]}% long / {last[3]}% short")
+
+
+# ---------------------------------------------------------------- price levels (OANDA 5-second candles)
+#
+# Spot FX trades over the counter: there is no public trade tape, so no traded volume and no buy/sell
+# side. What OANDA provides is the number of price updates (ticks) per candle. Each 5-second candle's
+# ticks count at the 10-pip level of its close; the time until the next candle (at most 60 s) counts
+# there too, since OANDA leaves out candles without ticks (the price stood still).
+
+def level_of(price):
+    return int(price / LEVEL_STEP + 1e-6)  # EUR/CHF is positive; the epsilon keeps 0.9300 at 930
+
+
+def fetch_s5_candles(since_ms, until_ms):
+    """Completed 5-second mid candles in [since_ms, until_ms): [(ts_ms, high, low, close, ticks)], oldest first."""
+    out, frm = [], since_ms
+    for _ in range(LEVELS_MAX_REQUESTS):
+        body = oanda_get("candles", {"granularity": "S5", "price": "M", "from": oanda_iso(frm),
+                                     "count": LEVELS_S5_COUNT})
+        page = body.get("candles", [])
+        for c in page:
+            ts = oanda_time_ms(c["time"])
+            if c.get("complete") and since_ms <= ts < until_ms and (not out or ts > out[-1][0]):
+                m = c["mid"]
+                out.append((ts, float(m["h"]), float(m["l"]), float(m["c"]), int(c.get("volume", 0))))
+        if len(page) < LEVELS_S5_COUNT:
+            break
+        last = oanda_time_ms(page[-1]["time"])
+        if last >= until_ms:
+            break
+        frm = last + 5000
+        time.sleep(0.1)
+    return out
+
+
+def build_minute_rows(candles, until_ms):
+    """[minute_ms, high, low, close, [[level, ticks, seconds], ...]] per minute with candles."""
+    minutes = {}
+    for i, (ts, high, low, close, ticks) in enumerate(candles):
+        m = ts // 60000 * 60000
+        row = minutes.get(m)
+        if row is None:
+            row = minutes[m] = [m, high, low, close, {}]
+        row[1], row[2], row[3] = max(row[1], high), min(row[2], low), close
+        nxt = candles[i + 1][0] if i + 1 < len(candles) else until_ms
+        cell = row[4].setdefault(level_of(close), [0, 0.0])
+        cell[0] += ticks
+        cell[1] += min(60.0, (min(nxt, until_ms) - ts) / 1000)
+    return [[m, round(h, 5), round(l, 5), round(c, 5), sorted([lvl, t, round(sec)] for lvl, (t, sec) in cells.items())]
+            for m, h, l, c, cells in (minutes[k] for k in sorted(minutes))]
+
+
+def update_levels():
+    stored = read_json(LEVELS_FILE, {})
+    # completed minutes only, with a few seconds for the last 5-second candle to be marked complete
+    until = (int(time.time() * 1000) - 10000) // 60000 * 60000
+    since = stored.get("until_ms") or until - LEVELS_KEEP_MINUTES_H * 3600000
+    since = max(since, until - LEVELS_KEEP_MINUTES_H * 3600000)
+    if until - since < 60000:
+        return
+    candles = fetch_s5_candles(since, until)
+    new_rows = build_minute_rows(candles, until)
+
+    minutes = [r for r in stored.get("minutes", []) if r[0] < since] + new_rows
+    minutes = [r for r in minutes if r[0] >= until - LEVELS_KEEP_MINUTES_H * 3600000]
+    hours = {(r[0], r[1]): r[2:] for r in stored.get("hours", [])}
+    for m, _, _, _, cells in new_rows:
+        for lvl, ticks, secs in cells:
+            cell = hours.setdefault((m // 3600000 * 3600000, lvl), [0, 0])
+            cell[0] += ticks
+            cell[1] += secs
+    cutoff = until - LEVELS_KEEP_HOURS_D * 86400000
+    hour_rows = sorted([h, lvl, *v] for (h, lvl), v in hours.items() if h >= cutoff)
+    write_rows_file(LEVELS_FILE, {
+        "generated_utc": utc_now_str(), "instrument": "EUR_CHF", "until_ms": until, "level_step": LEVEL_STEP,
+        "source": "OANDA v3 REST API (practice), 5-second mid candles",
+        "note": "ticks = number of price updates at OANDA (candle volume), not traded volume; "
+                "level = band index, the band is [level, level + 1) * level_step",
+        "minute_columns": ["ts_ms", "high", "low", "close", [["level", "ticks", "seconds"]]],
+        "hour_columns": ["ts_ms", "level", "ticks", "seconds"]},
+        {"minutes": minutes, "hours": hour_rows})
+    print(f"Price levels: {len(candles)} S5 candles in {len(new_rows)} minutes; "
+          f"{len(minutes)} minutes, {len(hour_rows)} hourly levels stored")
 
 
 # ---------------------------------------------------------------- ECB and SNB data portals
@@ -520,9 +613,9 @@ def update_analysis():
 def run_all():
     jobs = [update_macro, update_snb, update_analysis]
     if os.environ.get("OANDA_API_KEY"):
-        jobs[:0] = [update_oanda_volume, update_oanda_positions]
+        jobs[:0] = [update_oanda_volume, update_oanda_positions, update_levels]
     else:
-        print("OANDA_API_KEY missing: OANDA candles and positions skipped")
+        print("OANDA_API_KEY missing: OANDA candles, positions and price levels skipped")
     for job in jobs:
         try:
             job()
